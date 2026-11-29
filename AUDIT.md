@@ -1,9 +1,9 @@
 # MyOS 代码审计报告（P0–P3）
 
-- 审计基线：第二轮 @ `9dee583`（第一轮基线 `feature/vt-f1-f2` @ `b1989bf`）
-- 范围：`src/`、`include/`、`boot/` 全量重读（约 1.14 万行：boot 汇编入口、全部头文件、内核/内存/中断/Ring3/syscall/ELF/FAT32/驱动/串口/ACPI/VBE/VGA/VT/双 shell）；第二轮新增 `mini-libc/` 全量（约 2.6 千行：stdlib/stdio/fs/process/signal/time/string/setjmp/syscall.S/crt0.S 及全部头文件）与 `test/` 中 ELF 生成路径核对
-- 方法：按 `.github/agents/my-os-kernel.agent.md` 的架构约束逐文件核对；对照 `regs.h`/`interrupt.asm`/`idt.c` 栈帧契约、VT/串口/KMAP/PDE 复用/内存所有权/syscall 用户指针边界逐项验证；第二轮复核 P1-3/P1-4 修复正确性，并对照 `elf_demo.asm`/`shell3.elf` 程序头验证 ELF 装载页权限路径
-- 验证：两轮均为文档审计，未改代码；第一轮已运行 `make build`（通过）与 `make test`（45 项通过）。未运行 `make test-qemu`
+- 审计基线：第四轮 @ `8ff7dca`（第三轮基线 `syscall.c`/mini-libc 专项；前两轮基线 `feature/vt-f1-f2` @ `b1989bf`、`9dee583`）
+- 范围：第四轮覆盖 `4b54769..HEAD` 全部变更（VGA CRTC 硬件滚动环、VGA/VBE 光标显隐、`IO_CURSOR_HIDE/SHOW`、mini-libc `rand` RDRAND/RDSEED、snake 差异重绘、`make examples`/`superdisk`/`boot.img` 链路）+ **`boot/bootloader.asm` 首次全量审计**（538 行两级 MBR 引导器，两轮基线时尚不存在）+ `Makefile`/`linker.ld`/`pmm.c`/`kernel.c`/`vt.c`/`vga.c`/`vbe.c`/`syscall.c` 交叉核对
+- 方法：按 `.github/agents/my-os-kernel.agent.md` 的架构约束逐文件核对；对照 `regs.h`/`interrupt.asm`/`idt.c` 栈帧契约、VT/串口/KMAP/PDE 复用/内存所有权/syscall 用户指针边界逐项验证；第二轮复核 P1-3/P1-4 修复正确性，并对照 `elf_demo.asm`/`shell3.elf` 程序头验证 ELF 装载页权限路径；第四轮对照 `pmm.c` 的 Multiboot 索引表、`linker.ld`/`nm` 符号地址与 QEMU CRTC 行为逐项验证新引导/滚屏路径
+- 验证：前四轮均为文档审计，未改代码；第四轮已运行 `make build`（通过）与 `make test`（47 项通过）。未运行 `make test-qemu`/`make run-superdisk`
 
 ## 严重度定义
 
@@ -391,3 +391,253 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 - `ring3_signal_set_handler` 的 `handler > SIG_IGN && handler >= USER_SPACE_END` 边界、`sig_actionable` 的 IGN/DFL 分类、`sig_deliver` 的 CR3 切换写帧、`sigreturn` 的整帧恢复与 mini-libc `signal()` 的 userspace handlers 缓存语义一致；`SIG_IGN=1`/`SIG_DFL=0` 两端取值吻合。
 - `crt0.S` 的 argc/argv/envp 帧、`setjmp.S` 的 esp+4/eip 保存与 longjmp 恢复、`qsort` 的小侧递归、`strtol/strtoul` 的 ERANGE/前缀检测、`bsearch`/`memmove` 重叠方向均正确。
 - `PROC_LIST` 12 字节记录与 `proc_info_t` 布局、`FS_*` 参数序（a1=path/fd, a2=buf, a3=size）与 `include/os/syscall.h` 及 mini-libc `sys/syscall.h` 两份头文件逐一核对一致。
+
+---
+
+## 第四轮复审新增条目（VGA CRTC 滚动环 / 光标显隐 / MBR 引导器 / mini-libc rand / 示例程序）
+
+第四轮覆盖 `4b54769..HEAD`（`8ff7dca`）全部变更，并首次全量审计 `boot/bootloader.asm`（两级 MBR 引导器在前两轮基线 `b1989bf`/`9dee583` 时尚不存在，属审计盲区）。编号沿用 R4-Nx。
+
+### P0
+
+#### R4-N1 VGA 文本模式切走 vt 后 `scroll_row` 残留，非活动 vt 的 putchar 按陈旧偏移越界写 `text_cells`，确定性破坏内核 BSS ✅待修
+
+`src/drivers/vga.c` 新增的 CRTC 硬件滚动环（200 行 / 16000 cells）让**活动** vt 的 `vga_ctx.scroll_row` 随滚动增长（0–175）。`vt_do_switch`（`src/drivers/vt.c:240-253`）切换时只保存/恢复可见 25 行、并对**新进入**的 vt 调 `vga_text_reset_scroll(target)`——**旧 vt 的 `scroll_row` 不复位**。
+
+- 非活动 vt 的 `vga_target` 是其私有 `vts[vt].text_cells`（仅 2000 cells = 25 行）；但 `vga_putchar`（`vga.c:242-250`）的普通字符/退格路径一律用 `(ctx->scroll_row + ctx->cursor_row) * 80 + col` 索引。软件滚动分支（`vga.c:122-141`）不用 `scroll_row`，所以 `\n`/滚动本身不炸——**第一个可打印字符就炸**：`scroll_row=100` 时 index ∈ [8000, ~10000]，相对 `text_cells` 起点字节偏移 16–20 KB，越过 `struct vt_state`（约 4 KB）写进 `vts[1]`、`fb` 指针及更远的 BSS 全局。
+- 触发路径完全正常可达：文本模式下内核启动日志必然滚动 vt0 的环（`scroll_row>0` 几乎必然）；按 F2 切到 vt1 后，vt0 上仍在运行的进程继续输出即触发——最直接的是 vt0 上运行中的 snake.elf（`TIME_SLEEP` 让出后每 120 ms `build_frame`→`IO_WRITE`→`vga_putchar`，切走后照样跑），或 vt0 shell3 的任何后续输出、内核态 `vga_print_*`（`vt_render_index()` 回退 VT_FALLBACK=0）。
+- `vga_clear` 的非活动分支、`vga_get/set_cursor` 均不复位 `scroll_row`；`vga_text_reset_scroll` 全库仅 `vt_do_switch` 对 target 调用一次。
+
+建议：`vt_do_switch` 在 `vt_active = target` 之后对 old 也调 `vga_text_reset_scroll(old)`（此时 old≠active，只清字段不写 CRTC）；更稳妥是 `vga_putchar`/`vga_update_cursor` 仅在 `vt == vt_active_index()` 时使用 `scroll_row`，非活动路径强制按 0 计。QEMU 文本模式（`-kernel` 无 VBE）下：vt0 刷屏→F2→vt0 跑 snake，预期内核 panic/BSS 损坏。
+
+### P1
+
+#### R4-N2 `bootloader.asm` stage2 内核大小上限 16384 扇区（8 MiB）超过实际 raw 区 14336 扇区（约 7 MiB），超限内核静默覆写 FAT32 分区 ⬜
+
+`boot/bootloader.asm:358` `cmp ebx, 16384; ja .ksize_big` 允许最多 8 MiB 内核；但 superdisk 布局把 FAT32 分区起始于 LBA16384，内核 raw 区实际只有 LBA2048–16383 = **14336 扇区 ≈ 7.0 MiB**。`kernel_size` 一旦超过该值，stage2 的 EDD 读+`rep movsb` 会把内核尾部写进分区前部（dd 写入顺序：bootloader→kernel@2048→disk@16384，kernel 超长时 `dd if=$(KERNEL_RAW) seek=2048` 本身就已经覆写了分区内容——Makefile 同样无任何尺寸校验）。当前 `build/myos.raw` = 5,763,072 B（约 5.5 MiB），余量仅 ~1.5 MiB，内核增长即可踩中，且是**静默文件系统损坏**而非启动失败。
+
+建议：stage2 上限改为 `14336`（或按 `SUPERDISK_PART_LBA-2048` 常量）；Makefile `$(SUPERDISK)`/`$(BOOT_IMG)` 加 `KERNEL_RAW` 大小断言（>7 MiB 直接报错）。
+
+### P2
+
+#### R4-N3 Multiboot `mem_upper` 硬编码 `0x10000`（64 MiB），与实际内存无关 ⬜
+
+`boot/bootloader.asm:308` `mov dword [0xA008], 0x10000`——mem_upper 单位是 KB，即恒报 64 MiB。正常路径 `pmm_walk_mmap`（`src/mm/pmm.c:85-114`）走 E820 图不受影响；但一旦 E820 缺失/`found=0` 回退（`pmm.c:144-158`），PMM 会按 64 MiB 标记可用内存：`-m 32M` 之类的小内存配置会把不存在的物理页标为 free → 分配后访问 fault；大内存机则浪费 >64 MiB。另 `flags=0x41`（mem+mmap）本身正确，mmap_length/addr（0x2C/0x30）与 `pmm.c` 的 `MULTIBOOT_INFO_*_INDEX` 逐一核对无误。
+
+建议：mem_upper 由 E820 末尾可用区推导（`min(上界, 实际 RAM)`），或至少在注释/文档声明"仅 fallback、假定 ≥64 MiB"。
+
+#### R4-N4 snake 满板时 `place_food` 死循环，`over` 永远置不上 ⬜
+
+`mini-libc/examples/snake.c`：`step()` 在 `eating && len >= MAXLEN` 时置 `over` 返回，但**吃下最后一格食物使 `len` 达到 `MAXLEN`（200=满板）的那一步**会先 `++len` 再 `place_food()`——此时棋盘无空格，`place_food` 的 `for(;;)` 永远找不到 `!on` 的位置，在 `step()` 内部死循环，`over` 无机会置位，游戏卡死（只能 Ctrl+C）。`len==MAXLEN` 检查应放在 `++len`/`place_food` 之前按"吃后是否满板"判断。
+
+建议：`if (eating) { if (len + 1 >= MAXLEN) { over = 1; return; } ++len; ... place_food(); }`——满板即通关，不再放食物。
+
+### P3
+
+1. `boot/bootloader.asm` 首次审计的次要项：① stage1 CHS 读 LBA1-3（C0/H0/S2-4）假定每磁道 ≥4 扇区——HDD MBR 场景几何恒为 63 spt，可接受；② 全程无 `int13 AH=00h` 复位，SeaBIOS 容忍；③ `ser_putc` 等待无超时（无 COM1 时端口读回 0xFF，THR 空位恒真，不会挂）；④ E820 循环用 `bp` 做计数器，依赖 BIOS 保留 BP（常规做法，但 ebx 才是规范延续寄存器）。⑤ stage2 的 `mem_upper`/`flags` 之外字段（boot_device/cmdline/mods）未清零，内核不读故无影响。
+2. 内核 `.bss` 无任何路径显式清零（`boot.asm`/`bootloader.asm`/`kmain` 均无 bss memset，也无 `_end` 符号）：当前依赖 QEMU/固件上电即零 RAM。MBR 路径在真实硬件热重启或复用脏内存的场景下 bss 会带垃圾（全局状态/页表保留区都在 bss）。历史遗留、与引导方式无关，建议后续在 `start`/`kmain` 早期按 linker 符号区间清零。
+3. `IO_CURSOR_HIDE/SHOW`（`syscall.c:649-654`）按 vt 记录 `cursor_enabled`，但**进程死亡不复位**：snake/tetris 用 SIGINT handler 恢复，SIGKILL/默认处置或崩溃后该 vt 光标永久隐藏（VGA CRTC bit5 / VBE 不再绘制），shell3 spawn 也不重置。UX 级残留。
+4. `vga.c:101-118` 环形回绕拷贝与 frontier 清行把 `volatile uint16_t*` 强转为 `uint16_t*`，丢失 volatile（语义无碍，风格）。`vga_text_visible_offset`/`reset_scroll` 的 `vt` 参数已做边界钳制 ✓。
+5. `mini-libc/src/stdlib.c` rand：`hw_rand` 的 `rdrand` retry 循环在 CF=0 时无限重试（RDRAND 未就绪理论上可长等，实际 CF=0 仅当 DRBG 未初始化）；`cpu_has_rdseed` 的 leaf7 存在性判断正确（先查 max leaf≥7 再读 EBX.18）。`srand` 后硬件路径永久关闭，与注释一致。
+6. `Makefile` `$(KERNEL_RAW)` 用 `kernel_end` VMA 减 `0xC0000000` truncate——已核对与 objcopy binary 布局一致（file offset = VMA−KERNEL_VIRT_BASE，LMA=offset+1MiB），无 off-by-1MiB；`$(BOOT_IMG)` 16 MiB 填充对当前 5.5 MiB 内核足够。
+7. `test/python/test_storage_shell_contracts.py` 同步 `disk:` 依赖串 `shell3 examples` ✓；`docs/` 双语已随功能同步，无漂移。
+
+### 复核结论（本轮确认无新问题）
+
+- **bootloader.asm 逐项核对**：stage1 CS 归一化 far jump、DL 盘号保存（0x510）、A20 端口 0x92 + 0xFFFF0:0x10 别名检测、CHS 读 3 扇区到 0x7E00、`%if ($-$$)>446` 分区表断言均正确；stage2 E820→Multiboot mmap 转换（size=20 语义与 `pmm.c` 的 `entry_size+4` 步进一致，type 1=usable）、info 块 0xA000 布局与 `pmm.c` 索引（flags@0/mem_upper@8/mmap_length@0x2C/mmap_addr@0x30）、EDD DAP@0x500/bounce@0x10000/LBA@0x508、`a32 rep movsb` flat-real-mode 拷贝、GDT（null/code 0x08/data 0x10，limit 23）与 `lgdt` 24-bit 伪描述符、`jmp START_ADDR=0x101000`（=nm `start`）→ `boot.asm` 的 `push ebx`/`call kmain` 栈参数传递链、`kernel_size` patch 点文件 offset 2044=物理 0x83FC 全部一致。`pm_entry` 只开 PE 不开 PG，由 `boot.asm` 自建 PAE 页表，衔接正确。
+- **VGA 滚动环机制本身**（除 R4-N1）：frontier 先清后露、回绕时整窗拷回顶部、start address 高低字节序（0x0C=high/0x0D=low）、光标位置 `scroll_row+cursor_row`、`vt_do_switch` 的 vis_off+2000≤16000 边界均正确；陈旧行不会进入视野（每行入窗前必清）。
+- **VBE/文本光标显隐**：`cursor_enabled`/`cursor_visible` 状态机、hide 先 erase 后冻结、`vbe_cursor_tick` 只对活动 vt、`vga_console_switched` 补写光标形状寄存器均一致；`IO_CURSOR_HIDE/SHOW` syscall 分发正确。
+- **mini-libc rand**：CPUID leaf0/leaf7 判定、RDRAND/RDSEED `setc` 取 CF、RDSEED 1024 次重试→TSC/PID 兜底、`srand` 强制确定性路径均正确。
+- **snake 差异重绘**：`frame`/`prev` 双缓冲 diff、墙只画视觉边界（逻辑仍 wrap）、`memmove` 长度 `(eating?len:len-1)` 不越 MAXLEN、撞尾 `lim` 排除将让出的尾节、SIGINT handler 恢复光标均正确（满板死循环见 R4-N4）。
+- **Makefile**：`examples` 目标依赖 `libmyc`、ELF 链接 `-nostdlib -static -no-pie -Wl,-e,_start` 与 shell3 一致；`superdisk` 分区表项（0x80/0x0C/LBA16384）与 `run-superdisk` QEMU 参数正确（内核尺寸上限问题见 R4-N2）。
+
+---
+
+## 第五轮复审新增条目（syscall/ELF/FAT32/VBE/ACPI/mini-libc 内存与 PRNG 深入复核）
+
+第五轮基线仍为 `8ff7dca`（HEAD 未变），覆盖前几轮未逐行审计的路径：`src/os/syscall.c` 全量（user heap、sysfs fd、yield-restart）、`src/os/elf.c`、`src/fs/fat32*.c` 全量、`src/drivers/vbe.c`/`acpi.c`/`rtc.c`/`pit.c`/`pic.c`/`tsc.c`、`boot/interrupt.asm`/`boot.asm`/`boot/paging.asm` 帧布局、`mini-libc/src/{stdlib,fs,stdio,signal,process,time,console,power}.c` 与 `syscall.S`/`crt0.S` ABI。编号沿用 R5-Nx。
+
+### P1
+
+#### R5-N1 ring3 shell 的 `rm -f`/`rmdir -f` 可对 `.`、`..` 及 cwd 祖先递归清空，无任何保护 ⬜
+
+`src/shell/shell_ring3.c:882-954`：`cmd_rm -f`/`cmd_rmdir -f` 直接调 `rm_recursive(path,0)`（531-550 行），后者对目录先 `read_dirents` 逐子项递归删除、最后 `fs_rmdir(path)`。**没有任何等价于内核 shell `disk_path_contains_current`（`src/shell/shell.c:791-822`，`cmd_rmdir` 用它拒绝删除 cwd/祖先）的检查**——内核 shell 只允许删空目录且有祖先保护，ring3 shell 连这层都没有。
+
+- `rm -f .`：`fs_stat(".")==-2` → `rm_recursive(".")` → 删光 cwd 全部内容后 `fs_rmdir(".")` 把 cwd 目录本身删掉；`g_cwd`（`fat32.c:299`）仍指向已删除路径，此后所有相对路径 `resolve_directory` 失败，shell 文件操作全部失效（只能 `cd /` 恢复）。
+- `rm -f ..`（或 `rmdir -f /` 的变体路径）：对**父目录**递归，等于清空 cwd 上级整棵子树——一次命令即可毁掉盘上大部分数据。
+- `fs_rmdir(".")`/`fs_rmdir("..")` 非递归路径同样可达：`rmdir .` 在 cwd 非空时失败，但 `rmdir` 空目录场景下 `rmdir .`/`rmdir ..` 会删掉 cwd/父目录入口本身。
+
+建议：ring3 shell 增加与 `disk_path_contains_current` 等价的检查（解析目标绝对路径后，若其是 cwd 或 cwd 的祖先则拒绝），`rm_recursive`/`cmd_rmdir`/`cmd_rm` 三处入口统一拦截；或在 syscall 层 `FS_RMDIR`/`FS_UNLINK` 拒绝目标等于/包含 `g_cwd` 的路径（注意 `g_cwd` 是全局的，多 vt 共享 cwd——按进程保护更合理，但最小修复是 shell 层）。
+
+### P2
+
+#### R5-N2 `user_alloc`/`user_realloc` 不检查 `mm==0`，内核态 `sys_call(SYS_MEMORY,…)` 必然空指针 panic ⬜
+
+`src/os/syscall.c:212-360`：`user_alloc` 首行 `user_find_free(mm, pages)` 直接解引用 `mm->user_free_list`（223 行）；`user_realloc` 同样经 `user_alloc`/`user_free`。`user_free`（271-274）显式判了 `mm == 0` 直接返回，alloc/realloc 没有——同一文件内防御不一致。
+
+- `SYS_MEMORY` 分支（735-758）用 `ring3_current_mm()` 取 mm，内核上下文（`current_process == -1`，如 supervisor shell、`sys_call` 内核侧辅助函数 `sys_malloc/sys_calloc/sys_realloc/sys_free`，syscall.c:996-1010）下返回 0 → `user_alloc(0, size)` → `mm->user_free_list` 读空指针 → #PF → `isr14` 判为非法内核页错误 panic。
+- 当前不可达：`sys_malloc` 等辅助函数在内核中无调用者（grep 仅定义处），ring3 进程必有 mm——属**潜伏**缺陷，但 `sys_call` 本身就是内核可调用的公开入口，任何未来 supervisor 用法都会踩中。
+
+建议：`user_alloc`/`user_realloc` 入口加 `if (mm == 0) return 0;`（与 `user_free` 对齐），或 `SYS_MEMORY` 分支对 `mm==0` 直接返回 -1。
+
+#### R5-N3 `fat32_copy_file` 对 >1 MiB 文件静默截断，`cp` 报成功但内容不全 ⬜
+
+`src/fs/fat32.c:134-143`：`cp` 先 `kmalloc(FAT32_MAX_FILE_SIZE)`（1 MiB）再 `fat32_read_file(src, buf, 1MiB, &size)`。`fat32_read_file`（fat32.c:38-50）在 `file_size > buffer_size` 时把 `to_read` 截到 buffer_size、读满后 `offset == buffer_size` → **返回 0（成功）**，`size` 只反映实际读到的字节。`fat32_copy_file` 随后 `fat32_write_file(dst, buffer, size)` 写入截断内容并返回 0——上层 `cp`/`copy` 命令报成功，目标文件是残缺副本，无任何截断提示。
+
+建议：`fat32_copy_file` 用 `fat32_stat` 先取真实大小，> `FAT32_MAX_FILE_SIZE` 时显式失败（或分块流式拷贝）；至少在返回值/打印中区分"完整拷贝"与"截断拷贝"。
+
+#### R5-N4 `find_entry_by_name`：带 LFN 的条目只按长文件名匹配，8.3 别名永远查不到 ⬜
+
+`src/fs/fat32_dir.c:62-83`：`matched = has_long_name ? strcmp(name, long_name)==0 : (has_short_name && memcmp(entry, short_name,11)==0)`。`lfn_decode` 成功（checksum 匹配）时**只走 strcmp 长名分支**，短名 memcmp 被短路。
+
+- 后果一（明确缺陷）：带 LFN 的文件无法用其 8.3 别名访问——`VeryLongName.txt` 生成别名 `VERYLON~1.TXT`，`cat VERYLON~1.TXT`/`cp`/`mv` 全部 not found（`has_long_name=1` 时 `has_short_name` 的 memcmp 根本不执行）。Windows 侧按别名可访问，双向不一致。
+- 后果二（设计使然，记录备查）：LFN `strcmp` 大小写敏感是契约测试 `test_fat32_lfn_names_preserve_case_and_match_exactly` 明确断言的行为；但与 8.3 匹配（`name_to_83` 统一大写、天然不敏感）混用时，同目录内 `foo.txt` 能 `cat FOO.TXT`、`Foo Bar.txt` 不能 `cat foo bar.txt`，用户可感知不一致。
+
+建议：`has_long_name` 时先 strcmp 长名，失败再回退 `has_short_name && memcmp`（别名兼容）；大小写敏感维持现状（有测试背书）即可。
+
+#### R5-N5 `fat32_delete_directory_contents` 对每个目录项重读整个 cluster，递归删目录是 O(项数×簇大小) 磁盘 IO ⬜
+
+`src/fs/fat32_dir.c:402-405`：`for (offset...)` 循环体内每轮先 `read_cluster(cluster)` 再 `memcpy` entry——**每处理一个 32 字节目录项就重读一遍整个簇**（sectors_per_cluster 个扇区的 ATA 读）。100 项的目录要 100 次簇读（正常应为 1 次）。重读的原因可推断是 `g_cluster`/`g_sector` 是全局缓冲，递归删除子目录与 `free_cluster_chain`/`mark_entry_and_lfn_deleted` 都会覆写它们——但修法不是逐项重读，而是把当前簇内容拷进栈上缓冲（簇最大 32 KiB，`g_cluster` 已有同尺寸静态缓冲可仿）或把 FAT/目录 IO 改成不 clobber 的局部缓冲。
+
+`rm -rf` 大目录时这是数量级的性能差距（QEMU TCG 下更明显），与已记录的 P2-7（`allocate_cluster` 全 FAT 扫描）同类。
+
+#### R5-N6 `allocate_cluster` 在数据区写失败时泄漏已分配簇 ⬜
+
+`src/fs/fat32_core.c:86-101`：`fat_set_cluster(cluster, 0x0FFFFFFF)` 先把簇标记为 EOC（已分配），随后 `memset+ata_write_sectors` 清零数据区；**写失败时函数继续扫下一个簇，失败的簇在 FAT 里永远是已分配但从未被链接/清零**——每次写错误泄漏一个簇，长期累积可耗尽磁盘。
+
+建议：数据区写失败时 `fat_set_cluster(cluster, FAT32_CLUSTER_FREE)` 回滚（写 FAT 本身也可能失败，但可再试/至少记录）。
+
+### P3
+
+1. `acpi.c:308-313` `acpi_reset_via_fadt` 在校验 `header.length >= 129` **之前**就读了 `fadt_bytes[128]`（reset_value）和 flags——legacy 116 字节 FADT 会越界读（通常同页已映射故无害，但顺序错误）；`find_fadt_in`/`acpi_map_table` 信任 `header->length` 与表项地址不做上界校验，损坏的固件表可导致映射任意物理页或越出已映射区 #PF（固件可信假设，健壮性项）。
+2. `vbe.c:126-141` `vbe_map_framebuffer` 用 `paging_map_page` 按页映射，隐含假设 FB 物理地址页对齐——`phys & ~0xFFF` 会丢弃页内偏移，非对齐 FB 会整体错位（GRUB 通常给对齐地址，属健壮性）。`vbe_putchar` 的 `\t` 用 `(x+4)&~3`，col0→4 而非常规的 8 列制表位，且 x=3→4 只前进 1 格（外观问题）。
+3. `syscall.c` user heap：`user_free` 把页还给全局 pmm 池但**不清零**（`pmm_alloc_page` 本身也不清页），下一个所有者 malloc 到的页可能含上一进程残留数据（跨进程信息残留；`calloc` 可规避）；`user_find_free` 首 fit 不拆分，1 页请求可吞掉大块空闲块加剧碎片。
+4. `sysfs_fread`（syscall.c:480-500）每次 read 都 `kmalloc(1 MiB)` 并整文件重读——`cat`/`cp` 大文件是 O(n²) IO（与 P2-12 卡死条目同源放大）；`sysfs_fds` 全局表进程退出不回收，8 个 fd 泄漏后 `fopen` 永久 -1（设计使然但无错误区分）。
+5. `mini-libc/src/fs.c` `fs_fopen` 只看 `mode[0]`：`"r+"`/`"w+"`/`"a+"` 的 `'+'` 被静默忽略（`"r+"` 实际只读，写入报 EBADF）；`"w"` 不截断靠调用方先 `fs_unlink`（shell 重定向 `>`/`cp` 已这么做，但直接 `fopen(f,"w")` 是 POSIX 违例陷阱）。`fs.c:115-129` `fs_seek_end` 用 `fs_stat` 大小一次读到底，文件 >INT_MAX 或 stat 失败的边缘行为未定义（当前 FAT32_MAX 1 MiB 内安全）。
+6. `rtc.c:166-172` `days_in_month` 不校验 month 范围，RTC 返回 month=0/13 时 `days[month-1]` 越界读 → 时间戳垃圾（仅 RTC 损坏时）；`rtc_to_unix_timestamp` 把本地时间当 UTC 处理（RTC 若是本地时区则偏 8 小时，语义未文档化）。
+7. `shell.c:54-73` `split_args` 为死代码（仅 `split_line` 被使用），且末尾 `return (char **)argc` 把 int 强转指针返回——即使启用也是 bug；`shell_ring3.c` 复制了 `split_line`/`unescape_arg` 逻辑，两份实现存在漂移风险（已核对当前一致，`cmd_table` 多 `exit` 属预期）。
+8. `interrupt.asm` 帧布局复核：irq0/syscall 的 gs/fs/es/ds 保存顺序与 `irq0_resume`/`isr14_switch` 出栈顺序、`mov [esp+44]` 写 `irq_frame.eax` 槽均与 `regs.h` 一致，无问题（本轮专门复核，确认无误）。
+9. `boot.asm` 早期 PAE 页表：低 16 MiB identity + 高半区 `C0000000→1MiB` 16 MiB 别名，`rep stosd` 清零 4×512 PDE + 8×512 PTE 计数正确；`boot/paging.asm` `paging_enable`/`paging_load_cr3` 无栈参数错位。CR0.WP 全程未置位——supervisor 可写只读用户页（ELF `memset` 依赖此行为；副作用是内核写 RO 用户页不 fault，属设计取舍，记录备查）。
+10. `acpi_shutdown` 失败后的固定端口兜底（0xB004/0x604/0x4004/0xCF9 写 0x2000）在真实硬件上可能有未知副作用，但都在关机路径上、且前面有串口标记，风险可接受。
+
+### 复核结论（本轮确认无新问题）
+
+- **syscall ABI（ah/al 重构）**：`syscall.S` 四 wrapper 栈偏移（klass@+20/op@+24/a1@+28/a2@+32/a3@+36）、`(klass<<8)|op` 编码、callee-saved 保存、`sys_call` 内联 asm 的 `"a"/"c"/"d"/"S"` 约束与 `syscall_handler` 的 `(eax>>8)&0xFF`/`eax&0xFF` 解码逐一吻合；`restart = klass<<8|op` 回写 eax 槽使 yield/sleep/gets 重启重派发原 class+op 正确。
+- **yield-restart 契约**：`IO_READ`(gets_rc==2)、`IO_GETCHAR`/`TIME_SLEEP` 的 `frame->eip -= 2` + `syscall_switch_frame` 分流、`syscall_exit_frame`（PROC_EXIT/sigabort）优先级均与 interrupt.asm 的 `.syscall_check_yield`/`PROC_EXIT` 分支衔接正确；`sys_signal_check` 在各阻塞点前置调用顺序正确。
+- **sysfs 层**：`sys_user_buffer_ok`/`sys_user_page_ok` 要求 PTE present+USER+（写时）WRITABLE，正确挡住 borrowed <4 MiB identity 与未 demand-map 页；`sys_copy_user_string` 逐页校验+边界；`sysfs_fopen` 的 exists/is_dir/mode 组合、`sysfs_fd_index` 边界、`FS_READDIR` 的 4096 暂存+`a3` 截断、`FS_STAT` 的 -2 目录编码与 mini-libc `fs_stat` 约定一致。
+- **user heap**：`user_alloc` 的 `size > HEAP_END-HEAP_START`、`pages` 32 位回绕、`address+pages*PAGE_SIZE` 溢出三重防护；`user_free`/`user_realloc` 的 magic/pages/范围校验与拷贝上限钳制（`cap_pages`）正确；free-list 复用跳过 page0 保 header 可读的一致性设计无误（残留数据问题见 P3-3）。
+- **ELF**：`elf32_load` 的 phnum/phoff/filesz/memsz/vaddr 上界、`entry` 必须落在 PT_LOAD+X 段内、image 区间逐页 `get_phys!=0→-6`（顺带挡住 <4 MiB borrowed 页导致的错误加载）、CR3 切换后 memset/memcpy、失败路径 `paging_mm_release` 释放已分配页均正确；`elf_run_vt` 失败语义与注释一致。
+- **FAT32 核心**：`fat32_cluster_limit`/`fat_next_cluster`/`fat_set_cluster`（含备份 FAT）的偏移与边界、`free_cluster_chain` 的 count<limit 环检测、`allocate_cluster` 正向路径、`split_path`/`resolve_directory`/`fat32_resolve_path` 的 `.`/`..`/多斜杠归一化、`fat32_move` 的同条目/目录进自身/`..` 指针更新与回滚顺序、`fat32_make_directory` 的 `.`/`..` 项构造（偏移 20/21/26/27 高低 16 位簇号）逐一核对无误（问题项见 R5-N3/N4/N5/N6）。
+- **VBE**：`vbe_put_pixel` 越界丢弃+串口日志、`vbe_map_framebuffer` span 上限检查、MB1 信息字段偏移（pitch@96/width@100/height@104/bpp@108/type@109/RGB@112-117）、bpp/mask 重叠校验、per-vt `vbe_ctx` 光标/颜色隔离、`vbe_scroll_up` 像素拷贝与 `vbe_putchar` wrap/scroll 路径一致（R4-N1 的 VGA 侧问题不受影响，VBE 无 scroll_row 概念）。
+- **ACPI/RTC/PIT/PIC**：RSDP 签名+20 字节校验和、EBDA→0xE0000-0x100000 扫描、XSDT/RSDT 双路径、FADT 字段偏移（flags@112/reset_reg@116/reset_value@128 与 ACPI 2.0 布局一致）、S5 AML 启发式解析、PM1a SLP_TYP/SLP_EN 位（10-12/13）写入、S4BIOS 备用端口顺序均与 QEMU/PC 规范相符；`rtc_read_time` 的 UIP 双读稳定、BCD/24h/12h PM 标志处理、世纪寄存器与 2000/1900 分界推断正确。
+- **mini-libc**：`syscall.S`/`crt0.S`/`setjmp.S` 帧约定、`stdlib.c` xorshift/RDRAND/RDSEED/srand 语义、`xalloc` 头布局与 `hdr_of` 对称性、`realloc` 保留 align、`qsort` median-of-three+小侧递归、`strtol/strtoul` ERANGE、`fs.c` fd 追踪与 `fs_seek_end`、`stdio`/`signal`/`process`/`time`/`console`/`power` 与 syscall 编号映射（前几轮已核，本轮抽查无漂移）。
+
+---
+
+## 第六轮复审新增条目（GDT/TSS 描述符、内核 stdio、mini-libc stdio/fs、shell_ring3、user/elf_demo 汇编）
+
+第六轮基线 `8ff7dca`（HEAD 未变，`make build && make test` 47 项全过），覆盖：`src/arch/x86/{gdt,tss,idt}.c` 描述符布局、`src/lib/stdio.c` 全量、`src/shell/shell.c`/`shell_ring3.c` 命令层、`mini-libc/src/{stdio,stdlib,fs,unistd}.c`、`boot/{user,elf_demo,paging,gdt}.asm`。编号沿用 R6-Nx。
+
+### P1
+
+#### R6-N1 GDT 中 TSS 描述符 16 字节布局被当成 8 字节使用：DF 任务门必然 #GP→三重故障复位，普通 TSS 高半描述符被 DF 描述符污染 ⬜
+
+`src/arch/x86/gdt.c:6,33` `static struct gdt_entry gdt[7]` 只有 7 项、`gdt_ptr.limit = 7*8-1 = 55`；`gdt_set_entry` 每次只写一个 8 字节 `gdt_entry`。但 **TSS/任务门描述符在 32 位保护模式下固定占 16 字节（两个连续 GDT 槽）**——这是本轮新发现的硬件层错误，比此前 P3-14"DF TSS 与普通 TSS 不重叠"的结论更严重：
+
+- 普通 TSS：选择子 0x28=index5，16 字节描述符占 gdt[5]+gdt[6]（字节 40-55）。`tss_init`（`tss.c:39`）只写了 gdt[5] 低半部；**gdt[6] 高半部随后被 DF TSS 描述符低半部覆写**（`tss.c:55`）——普通 TSS 描述符的 base[63:32]/reserved 字段变成 DF TSS 的 limit/base/access 字节。32 位模式下 CPU 只用低 32 位 base，`ltr 0x28` 碰巧能成功（实测系统正常），属侥幸而非正确。
+- DF TSS：选择子 0x30=index6，16 字节描述符应占 gdt[6]+gdt[7]（字节 48-63）。**gdt[7] 根本不存在**（数组越界读到相邻 .bss），且 `limit=55` 使字节 56-63 在 GDT 限制之外——`idt.c:72` 的 `idt_set_task_gate(8, 0x30)` 在 #DF 触发时，CPU 读 GDT 偏移 48 处 16 字节描述符必然越界 → #GP；而 #GP 发生在 #DF 处理过程中 → **三重故障 → 直接复位**，`double_fault_task`（cli;hlt 诊断循环）永远不会执行。
+
+即：为捕获双重故障而设的整套 DF TSS/task gate 机制（`double_fault_tss`、独立栈、`tss_update_cr3`）目前是**完全失效的死代码路径**——真正的 #DF（内核栈溢出、严重损坏）表现为机器无提示重启而非可诊断的 halt。
+
+建议：`gdt` 扩为 9 项（或按需），普通 TSS 占 index5+6（高半 qword 显式清零）、DF TSS 移到 index7+8 并把 `GDT_DF_TSS_SELECTOR` 改为 0x38，`gdt_ptr.limit` 相应改 71；`gdt_set_entry` 或新增 `gdt_set_tss` 显式写两个 qword（低半 descriptor + 高半全零），并在 `tss_init` 后 `str` 验证 DF 选择子可读。
+
+### P2
+
+#### R6-N2 内核 `vsprintf_helper`/`int_to_str_padded`：`%Nd` 宽度直接写入 32 字节栈缓冲，宽度 >~28 即内核栈溢出 ⬜
+
+`src/lib/stdio.c:54` `char temp[32]`（`int_to_str_padded` 内部）与 126 行 `char buffer[32]`（`vsprintf_helper`）：`int_to_str_padded(buffer, value, base, width, pad)` 的 padding 循环（107-109 行）按 `width` 写 `pad_char`，**width 只受格式串数字域控制、无任何上限**。`printf("%100d", x)` 会向 32 字节栈缓冲写 ~100 字节 → 覆盖返回地址/保存寄存器 → 内核崩溃。当前所有 printf/sprintf 格式串均为编译期字面量且未发现 `%0Nd` 大宽度用法（已 grep 确认无 `printf(argv…)` 动态格式），故为**潜伏**缺陷；但内核侧一旦有人引入宽格式或未来出现格式串注入点即变成可利用栈溢出。mini-libc 侧 `stdio.c` 的 `out_sink`/`fspec` 实现有 `cap` 截断，**不受影响**。
+
+建议：`int_to_str_padded` 内部把 padding 截断到 `sizeof(temp)`，或 `vsprintf_helper` 解析 width 时钳制 ≤31；更稳妥是照 mini-libc 用带容量的 sink 重写内核 printf。
+
+#### R6-N3 `sysfs_fwrite` 每次写调用整文件重写：mini-libc 无缓冲 FILE 使 `fprintf`/`fputc` 逐字节写文件 → O(n²) 磁盘 IO ⬜
+
+`src/os/syscall.c` `sysfs_fwrite`：每次 `FS_WRITE` 都 `kmalloc(needed)`→`fat32_read_file` 整文件读入→`memcpy` 覆盖→`fat32_write_file` 整文件写回（每次写都重写整个 FAT32 文件，含 FAT/目录簇更新）。`mini-libc/src/fs.c:200-220` `fs_fwrite` 每次 syscall 最多写 `size` 字节；`mini-libc/src/stdio.c:561-567` `file_putc_raw` 对 REG 文件走 `fs_fputc`→**每字符一次 syscall**。组合后果：`fprintf(f, "%s", buf)` 写一个 N 字节文件 ≈ N 次 syscall × 平均 N/2 字节重写 = **O(N²) 扇区 IO**。10 KiB 文件约 5 万次簇读写，QEMU TCG 下可感知卡顿；`shell_ring3` 的 `copy_file` 用 4 KiB 块故不受影响，但任何用户程序 `fputs`/`fprintf` 写文件都会触发。同类问题前轮已记 `sysfs_fread` 的 O(n²) 读（R5 P3-4），本条是写侧对应项。
+
+建议：短期在 mini-libc `FILE` 加 512B-4K 写缓冲（flush 于 fclose/fflush/缓冲满）；根治需内核 `sysfs_fwrite` 支持真实 seek-write（FAT32 文件簇链定点改写）或至少"尾部追加"快路径（offset==old_size 时跳过整文件读）。
+
+### P3
+
+1. `mini-libc/src/fs.c:213-219` `fs_fwrite` 循环 `done += (size_t)n` 未处理 `n==0`——当前内核 `sysfs_fwrite` 对 size>0 只返回 size 或 -1（已核对 syscall.c:504-533），故 n==0 实际不可达；但若未来内核返回 0（如配额），用户进程将永久空转。`fs_fread` 同位置 `n==0` 正确置 eof。
+2. `mini-libc/src/unistd.c:69-95` `write()` 控制台路径按 4096B 分块但 chunk 内含 NUL 时该 chunk 只输出到 NUL 前、`done` 却按整 chunk 计——块内 NUL 之后的字节被**静默丢弃且 write() 返回完整 count**（注释承认 truncate 语义，但未说明丢弃）；二进制数据写 stdout 会丢内容。影响仅限 fd 1/2 且非 fs_owns_fd 的场景。
+3. `mini-libc/src/stdlib.c:218` `strtol` 负数分支 `-(long)acc` 在 acc=2147483648（LONG_MIN 边界合法值）时依赖有符号溢出回绕才碰巧正确；`abs(INT_MIN)`/`labs(LONG_MIN)` 同为 UB（标准库通病，记录备查）。
+4. `mini-libc/src/stdio.c` `vfscanf` `%s`/`%c` 无 width 时上限分别为 1<<28/1（`%c` 默认只读 1 字符 ✓；`%s` 无 width 时 `lim=1<<28` 依赖调用方提供足够缓冲——POSIX 本就要求 width，调用方责任）；`scan_uint` 无溢出检查，`%u` 超大输入回绕（标准允许）。`sprintf` `cap=0` 无界写——契约使然。
+5. `boot/user.asm` 复核：`sub esp,64` 预留 64B，前缀 24B+最多 10 位 PID+`\n`+NUL ≈36B 有余量；`push` 序列化数字发生在 `edi=esp` 写串之后、压栈方向向低地址不与缓冲重叠；`div ebx` 前 `xor edx,edx` ✓。仅 `user_prefix` 字符串 "procss_id" 拼写错误（外观）。
+6. `boot/elf_demo.asm` 复核：ELF 头 52B+Phdr 32B=84<0x100 对齐填充正确，p_vaddr=p_paddr=0x500000、flags=5(R+X)、`bye_handler-elf_demo_code+0x500000` 的段内重定位正确，SIGINT handler/IO_WRITE/PROC_YIELD 编号与 syscall ABI 一致；`times 0x160-($-elf_demo_start)` 若代码超 0x160 会在**汇编期**报错而非运行期错位，属安全失败。
+7. `boot/paging.asm` 复核：`paging_enable` 置 CR4.PAE(0x20)→CR3→CR0.PG 顺序正确；`paging_load_cr3` 仅切 CR3 依赖"无 GLOBAL 页"前提——`paging.c` 未使用 PAGE_GLOBAL 位故 TLB 全失效，正确；未做 `invlpg` 因 CR3 写本身 flush 全 TLB（非 global 项），无遗漏。
+8. `src/shell/shell.c` `split_args`（54-73 行）仍为死代码且 `return (char**)argc` 强转——R5 P3-7 已记，本轮确认 `split_line`/`shell_unescape_arg`/`shell_read_line` 编辑逻辑（光标、历史、Ctrl+C、fg 抑制）与 `shell_ring3.c` 移植版逐一比对一致，无新漂移；`disk_path_contains_current`/`cp_recursive_copy` 双缓冲防 fat32 静态簇缓冲 clobber 的设计正确。
+9. `src/lib/stdio.c` `gets`/`int_to_str` 复核：`int_to_str` base16 负数按无符号打印（`%x` 语义正确）；`gets` `size<=0` 时 `i<size-1` 恒假→`buf[0]='\0'` 仍写 buf（调用方契约内）；`printd` 无格式化风险。
+
+### 复核结论（本轮确认无新问题）
+
+- **R4-N1 状态**：`vt.c` `vt_do_switch` 仍只对 `target` 调 `vga_text_reset_scroll`，未复位 `old` vt 的 `scroll_row`——**P0 未修复**，结论维持。
+- **GDT 其余部分**：段选择子宏（kernel code 0x08/data 0x10、user code 0x18/data 0x20，index1-4）、`gdt_load` 的 ds/es/fs/gs/ss 重载+`jmp 0x08:.flush` 远跳、`lgdt` 24-bit 伪描述符、null 段与 access/granularity 组合逐一核对——除 TSS 项外无误；IDT `idt_set_task_gate(8,…)` 的 gate type/selector 编码本身正确，问题在 GDT 目标描述符。
+- **`tss.c` 其余字段**：`tss.esp0=stack_top`、`ss0=0x10`、`io_map_base=sizeof(tss)`（无 I/O bitmap→全放行，正确）、DF TSS 的 esp/cr3/eip/eflags=0x202/cs=0x08/ss=ds=es=fs=gs=0x10 与硬件任务切换语义匹配、`str` 验证逻辑正确（验证对象是普通 TSS，恰好是唯一能工作的那条路径）。
+- **内核 `src/lib/stdio.c` 其余**：`%s` NULL 跳过、`%%`、未知 specifier 原样输出、`sprintf`/`serial_printf` 路径、`vsprintf_helper` 的 `str`/`output` 二选一契约均正确（仅 R6-N2 宽度溢出）。
+- **mini-libc `stdlib.c`**：`xalloc` 16B 头（base/magic/align/size）与 `hdr_of` 对称、align≥8 且 pow2 规整、`ksize` 溢出检查、`realloc` 保留 align、`calloc` 乘法溢出检查、`qsort` median-of-three+小侧递归、`bsearch`、RDRAND/RDSEED/CPUID leaf 探测与 srand 语义——除 P3-3 边角外无误。
+- **mini-libc `stdio.c`**：`out_sink` 三路（console/string/FILE）、`snprintf` n==0/NULL 的 1B 丢弃 sink、`in_getch` 行尾合成 `\n` 与 `getchar` 过滤、`in_pushed` 单字符 pushback、`vfscanf` 的 `%*`/width/`%i` base0/`%p`/`%%` 与 EOF 判定（assigned==0&&matched==0&&eof→-1 符合 POSIX）、`fgets`/`fread`/`fwrite`/`fflush` 的 kind 分派（REG/STDIN/STDOUT）——除 P3-1/2/4 外无误。
+- **`shell_ring3.c`**：`split_line`/`unescape_arg` 与内核版一致、`path_join`/`path_within`（含 `/` 边界判断——`cp -r / /x` 会被 `dst[slen]=='/'` 判为 within 正确拦截）、`resolve_destination` 依赖 `fs_stat==-2`=目录 的语义正确（已核 `fs.h:18-22` 契约）、`read_dirents` 4096B 静态缓冲+DIRENT_MAX 截断、`read_line` 的 fg_is_other 让位/reclaim/Ctrl+C SIGINT 分派、history 草稿机制、`cmd_write` 先 open 后 unlink 的截断语义——除 R5-N1（rm 保护缺失，已记）外无新问题。
+- **`fs.c`/`unistd.c`**：fd 追踪表（16 项>内核 8 fd 上限）、`fs_owns_fd` 路由、`fs_fopen` mode[0] 映射与 `'a'` 的 open 时 seek-end、`fs_seek_end` stat 尺寸读到底、`read`/`write` 的 fd0-2 console 特判、`execve`/`sched_yield`/`getcwd` ABI——除 P3-1/2 外无误。
+
+---
+
+## 实测问题条目（用户现场反馈，编号 FB-Nx）
+
+以下四条来自用户在 QEMU 下的实测（VBE 与 VGA 文本模式分别验证过），非代码走读发现，严重度按影响排序。
+
+### P0
+
+#### FB-4 VBE 模式下非活动 vt 的 ring3 进程输出"穿透"到可见屏，且 ^C/F1 随后失效 ⬜（穿透机制已定位，死机待复现确认）
+
+**现象**：vt0 上 `run` 运行 ring3 程序（如 snake.elf）后按 F2 切到 vt1，该进程的输出继续出现在 vt1 屏幕上（"指令穿透"）；随后 ^C 与 F1 均无响应。**仅 VBE 复现，VGA 文本模式无此问题**（用户实测确认）。
+
+**已定位的穿透机制（高置信）**：`vbe_target`/`vbe_cur` 是全局指针/上下文，由 `vbe_select(vt)` 在**每次调用时重设**（`vbe.c:95-99`）。PIT IRQ0 的处理函数 `irq_handler`（`isr_handlers.c:13-15`）在**中断上下文**调 `vbe_cursor_tick()`，后者先 `vbe_select(vt_active_index())`（`vbe.c:259`）再擦/画光标。当非活动 vt（vt0）的进程正在 `vbe_putchar` 中——已 select 到 `vts[0].fb` 背景缓冲、正逐像素画字形——PIT 中断抢占并把 `vbe_target`/`vbe_cur` 改成 vt1/scanout，返回后该字符剩余像素、光标擦/画、乃至 `vbe_scroll_up` 全部落到**可见屏幕**上，且借用 vt1 的前景/背景色与光标状态。snake 每 ~120 ms 一帧 × 每帧数百字符，IRQ 每 10 ms 一次，泄漏是持续性的。切换前 render vt == active vt，tick 选中同一 ctx 无害——**这解释了"切换一下 vt1 才开始穿透"的时序**。VGA 免疫是因为其光标闪烁由 CRTC 硬件完成，无 IRQ 上下文的软件 tick。
+
+**次生损害**：被穿透的 putchar 继续用 vt1 的 `vbe_cur->cursor_x/y` 记账，vt1 光标位置被 vt0 进程推进/滚动，屏幕内容被持续破坏；`vbe_put_pixel` 有越界丢弃故不至于直接 page fault，但观感接近死机。
+
+**待确认**：^C/F1 完全失效是 (a) 屏幕被刷垃圾导致"看起来死了"，(b) 竞态进一步破坏了某种内核状态，还是 (c) 独立 bug——需要串口日志复现（panic 会留痕）。复现路径：VBE 模式（`-kernel`+GRUB/`-vga` 提供 fb，或 superdisk 经 GRUB ISO）→ vt0 `run snake.elf` → F2 → 观察 vt1 是否出现 snake 画面 → 等待/按键验证。
+
+**建议**：`vbe_target`/`vbe_cur` 不要做成可重入的全局——`vbe_putchar` 等把 `(ctx,target)` 作为参数/结构体贯穿，或 IRQ 路径用独立的 tick 上下文（保存/恢复 vbe_target/vbe_cur，或干脆 tick 时只翻转标志位、由下一次 putchar 完成擦/画）；`vbe_cursor_tick` 的 `vbe_select(vt_active_index())` 与主上下文 select 需要互斥（关中断或每 vt 独立 target 指针）。同时排查 ^C/F1 失效是否另有根因。
+
+### P1
+
+#### FB-3 在 vt0 `kill` 掉 vt1 的 shell3 后 vt1 不再自动重启，系统卡死 ⬜
+
+**现象**：vt0 的 shell3 执行 `kill <vt1 shell3 pid>`（`ps` 可见全局 pid）后，vt1 的 shell3 死亡但**没有被 `vt_ensure_shells` 重拉**，vt1 不可用；用户描述为"直接卡死，没法属于"。
+
+**代码路径核对**：`cmd_kill`→`kill(pid,SIGKILL)`→`SYS_SIG/SIG_KILL`→`ring3_signal_send` 只置 `sig_pending`；非当前进程的实际 DEAD 标记由 IRQ0 的 `ring3_signal_scan`（`ring3.c:741-777`）完成。此后 `shell3_supervisor` 空闲循环每轮 `vt_service()`→`vt_ensure_shells()`（`vt.c:210-218`）检测 `vt_shell_alive(i)` 为假即 `vt_spawn_shell(i)`——**设计上应自动重启**。可疑点：
+
+- 被杀进程若正阻塞在 gets/IO_GETCHAR 的 yield-park 状态，其 `kernel_frame`/`syscall_switch_frame` 链路在 DEAD 后是否被调度器正确跳过——`release_process_resources` 注释称会清 gets 记录，但 yield 停放的 kernel frame 泄漏与否未见显式处理；
+- `vt_spawn_shell` 重拉走 `elf_run_vt`，若进程槽/用户 mm 槽（`RING3_PROCESS_COUNT`=4、`-7/-8` 重试路径）在 kill-重拉循环中耗尽，会退化为 `VT_SPAWN_RETRY`→`vt_latch_spawn_failed`→vt1 永久禁用（F2 失效），与"卡死"观感吻合；
+- 若现场为 VBE 且 vt0 当时 scroll_row/屏幕状态异常（FB-4 同场景），卡死可能是 FB-4 的下游表现而非独立 bug。
+
+**建议**：先串口复现确认是"未重启"还是"重启失败 latch"（`[VT] spawn retries exhausted`/`spawn failed` 日志可区分）；若是资源泄漏，查 DEAD 进程的 kernel_frame/slot 回收路径。
+
+### P2
+
+#### FB-2 `fg`/`bg`/`kill` 是全局 pid 命令，但前台槽位按 vt 隔离——跨 vt 操作无归属校验且会偷走对方 vt 的前台 ⬜
+
+`shell_ring3.c` 的 `cmd_fg`/`cmd_bg`/`cmd_kill`（697-737 行）接受任意全局 pid。`cmd_fg`→`proc_set_foreground(pid)`→`ring3_set_foreground`（`ring3.c:477-491`）把 `foreground_pid[processes[i].vt]` 设为 pid——**用的是目标进程自己的 vt，而非调用者所在 vt**。后果：
+
+- 在 vt0 执行 `fg <vt1 某进程 pid>`：实际改的是 `foreground_pid[1]`——vt0 自己的前台不变（命令却打印 "output is now visible"），同时**把 vt1 的前台从其 shell3 手里抢走**→ vt1 shell3 的 `fg_is_other()` 变真、IO_READ/IO_GETCHAR 的 `foreground_pid_vt(vt)==pid` 门控失效→ **vt1 shell 从此无法读键盘**，只能 F 键切走或等进程退出；
+- `cmd_bg` 只在 `proc_foreground()==pid` 时归还前台，对跨 vt pid 是纯 no-op 但照常打印 "output is hidden"；
+- `cmd_kill` 跨 vt 杀进程本身是合理需求（也是 FB-3 的触发方式），无需限制，但 fg/bg 至少应校验 `ring3_pid_vt(pid) == 当前 vt`。
+
+**建议**：`PROC_SET_FG`/`PROC_SET_BG`（`syscall.c:800-807`）在内核侧加校验——目标进程的 vt 必须等于 `ring3_current_vt()`，否则返回 -1；shell 层 `cmd_fg`/`cmd_bg` 对不属于本 vt 的 pid 打印明确错误而非假成功。
+
+### P3
+
+#### FB-1 `run` 启动程序前不清屏，程序画面与 shell 残留叠加 ⬜
+
+`shell_ring3.c` `cmd_run`（739-751 行）直接 `execve`，全程无 `IO_CLEAR`/`con_clear`。对自带 `con_clear` 的程序（tetris 开局清一次）影响小；对不清屏的程序（snake 差异重绘、guess 等）屏幕上半部残留 shell 提示符/历史输出，观感混乱；程序退出后亦无清屏，最后一帧与新 prompt 直接拼接。内核 shell 的 `run` 同样如此。
+
+**建议**：`cmd_run` 在 `execve` 成功后由程序自行决定（保持现状）；或 shell 在 exec 前 `con_clear()` 一次（代价是 `run` 短进程也清屏）。属观感问题，优先级最低。
