@@ -22,6 +22,12 @@ int con_cursor_get(uint16_t *row, uint16_t *col);
 /* move the cursor to (row, col) */
 int con_cursor_set(uint16_t row, uint16_t col);
 
+/* hide/show the cursor. Works in both VGA text mode (CRTC disable bit)
+ * and VBE mode (stops cursor drawing/blinking). Games and full-screen
+ * UIs typically hide it for the duration of play. */
+int con_cursor_hide(void);
+int con_cursor_show(void);
+
 /* console size in character cells; returns 0 or <0 */
 int con_size(uint16_t *rows, uint16_t *cols);
 

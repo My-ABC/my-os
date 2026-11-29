@@ -48,7 +48,7 @@ mini-libc 封装 MyOS 的 `int 0x80`「大类 + 子操作」syscall ABI，
 | `include/unistd.h` `sys/types.h` | 进程/fd/路径 API：`_exit`/`getpid`/`getppid`/`sched_yield`/`fork`/`execve`，`read`/`write`/`close`，`unlink`/`rmdir`/`chdir`/`getcwd`/`access`/`lseek`；内核不支持的调用返回 `ENOSYS` |
 | `include/assert.h` | `assert(e)`——失败时向 stdout 打印表达式/文件/函数/行号后 `abort()`；`NDEBUG` 下编译为空 |
 | `include/signal.h` | 基于 `SYS_SIG` 的 `signal`/`kill`/`raise`，`sig_t`、`SIGINT`/`SIGKILL`、`SIG_DFL`/`SIG_IGN`（SIGINT 可捕获、SIGKILL 必杀；无屏蔽 API） |
-| `include/console.h` | 基于 `SYS_IO` 的 `con_getchar`/`con_clear`/`con_cursor_get`/`con_cursor_set`（行编辑原语） |
+| `include/console.h` | 基于 `SYS_IO` 的 `con_getchar`/`con_clear`/`con_cursor_get`/`con_cursor_set`/`con_cursor_hide`/`con_cursor_show`（行编辑原语；hide/show 在 VGA 文本与 VBE 下均可用） |
 | `include/power.h` | 基于 `SYS_POWER` 的 `power_shutdown`/`power_reboot`（ACPI S5 关机/复位；成功不返回） |
 | `include/process.h` | 基于 `SYS_PROCESS` 的 `proc_list`/`proc_set_foreground`/`proc_foreground`（`PROC_LIST`/`PROC_SET_FG`） |
 | `include/inttypes.h` | `PRId*`/`PRIi*`/`PRIo*`/`PRIu*`/`PRIx*`/`PRIX*` + `SCN*` 长度宏，`imaxabs`/`imaxdiv`/`strtoimax`/`strtoumax`（LP32 下 `intmax_t`=int） |

@@ -646,6 +646,12 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                 case IO_CURSOR_SET:
                     vga_set_cursor((uint16_t)a1, (uint16_t)a2);
                     return 0;
+                case IO_CURSOR_HIDE:
+                    vga_set_cursor_visible(0);
+                    return 0;
+                case IO_CURSOR_SHOW:
+                    vga_set_cursor_visible(1);
+                    return 0;
                 case IO_CONSOLE_INFO:
                     return ((uint32_t)vga_rows() << 16) | vga_columns();
                 default:

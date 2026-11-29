@@ -18,6 +18,9 @@ int main(void) {
         "cursor-sane");
     con_cursor_set(r0, c0);   /* restore */
 
+    CHK(con_cursor_hide() == 0, "cursor-hide");
+    CHK(con_cursor_show() == 0, "cursor-show");
+
     printf("DONE-console fails=%d\n", fails);
     exit(fails);
 }

@@ -34,6 +34,7 @@ struct vbe_ctx {
     uint32_t cursor_y;
     uint32_t cursor_blink_ticks;
     uint8_t cursor_visible;
+    uint8_t cursor_enabled;
     uint32_t foreground;
     uint32_t background;
 };
@@ -172,6 +173,10 @@ static void vbe_draw_glyph(const uint8_t *glyph, uint32_t column, uint32_t row) 
 }
 
 static void vbe_draw_cursor(void) {
+    if (!vbe_cur->cursor_enabled) {
+        vbe_cur->cursor_visible = 0;
+        return;
+    }
     vbe_cur->cursor_visible = 1;
     for (uint32_t row = ASCII_FONT_HEIGHT - 2; row < ASCII_FONT_HEIGHT; row++) {
         for (uint32_t column = 0; column < ASCII_FONT_WIDTH; column++) {
@@ -183,6 +188,10 @@ static void vbe_draw_cursor(void) {
 }
 
 static void vbe_erase_cursor(void) {
+    if (!vbe_cur->cursor_enabled) {
+        vbe_cur->cursor_visible = 0;
+        return;
+    }
     vbe_cur->cursor_visible = 0;
     for (uint32_t row = ASCII_FONT_HEIGHT - 2; row < ASCII_FONT_HEIGHT; row++) {
         for (uint32_t column = 0; column < ASCII_FONT_WIDTH; column++) {
@@ -248,6 +257,9 @@ void vbe_cursor_tick(void) {
     /* Only the visible terminal's cursor blinks; inactive vts keep a
      * frozen cursor inside their backing stores. */
     vbe_select(vt_active_index());
+    if (!vbe_cur->cursor_enabled) {
+        return;
+    }
     if (++vbe_cur->cursor_blink_ticks < 50U) {
         return;
     }
@@ -301,6 +313,26 @@ void vbe_set_cursor(uint16_t row, uint16_t col) {
     vbe_cur->cursor_y = row;
     vbe_cur->cursor_blink_ticks = 0;
     vbe_draw_cursor();
+}
+
+void vbe_set_cursor_visible(int visible) {
+    if (!vbe_available()) {
+        return;
+    }
+    vbe_select(vt_render_index());
+    if (visible) {
+        vbe_cur->cursor_enabled = 1;
+        vbe_cur->cursor_blink_ticks = 0;
+        vbe_draw_cursor();
+    } else {
+        /* Erase while still enabled so the pixel cleanup runs, then
+         * freeze the flag — putchar/tick paths become no-ops. */
+        if (vbe_cur->cursor_visible) {
+            vbe_erase_cursor();
+        }
+        vbe_cur->cursor_enabled = 0;
+        vbe_cur->cursor_visible = 0;
+    }
 }
 
 void vbe_set_color(uint8_t foreground, uint8_t background) {
@@ -531,6 +563,7 @@ int vbe_initialize(uint32_t multiboot_info_addr) {
         vbe_ctxs[i].cursor_y = 0;
         vbe_ctxs[i].cursor_blink_ticks = 0;
         vbe_ctxs[i].cursor_visible = 1;
+        vbe_ctxs[i].cursor_enabled = 1;
     }
     vbe_select(VT_FALLBACK);
 

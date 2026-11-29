@@ -18,14 +18,25 @@ struct vga_ctx {
     uint16_t cursor_row;
     uint16_t cursor_col;
     uint8_t current_color;
+    uint8_t cursor_enabled;
 };
 
 static struct vga_ctx vga_ctxs[VT_COUNT];
 static volatile uint16_t *vga_target;
 
+/* CRTC cursor start register (index 0x0A), sampled once at init so
+ * hide/show can preserve the BIOS default shape via bit5. */
+static uint8_t vga_cursor_start;
+
 // ========== 端口 I/O 函数（放在最前面） ==========
 static inline void outb(uint16_t port, uint8_t val) {
     __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
+}
+
+static inline uint8_t inb(uint16_t port) {
+    uint8_t val;
+    __asm__ volatile ("inb %1, %0" : "=a"(val) : "Nd"(port));
+    return val;
 }
 
 // ========== 内部函数 ==========
@@ -86,13 +97,24 @@ static int vga_select(int *vt_out, struct vga_ctx **ctx_out) {
 }
 
 // ========== 公共函数 ==========
+/* Write the CRTC cursor-shape registers for `ctx` (bit5 of reg 0x0A
+ * disables the cursor). Caller must ensure this ctx is the visible vt. */
+static void vga_apply_cursor_shape(struct vga_ctx *ctx) {
+    outb(0x3D4, 0x0A);
+    outb(0x3D5, ctx->cursor_enabled ? vga_cursor_start
+                                  : (uint8_t)(vga_cursor_start | 0x20));
+}
+
 // 初始化 VGA
 void vga_init(void) {
     for (int i = 0; i < VT_COUNT; ++i) {
         vga_ctxs[i].current_color = vga_color(VGA_COLOR_WHITE, VGA_COLOR_BLACK);
         vga_ctxs[i].cursor_row = 0;
         vga_ctxs[i].cursor_col = 0;
+        vga_ctxs[i].cursor_enabled = 1;
     }
+    outb(0x3D4, 0x0A);
+    vga_cursor_start = inb(0x3D5);
     vga_target = VGA_MEMORY;
     vga_clear();
 }
@@ -311,9 +333,25 @@ void vga_set_cursor(uint16_t row, uint16_t col) {
     }
 }
 
+// 显示/隐藏光标（VBE 模式下转发给帧缓冲光标）
+void vga_set_cursor_visible(int visible) {
+    int vt;
+    struct vga_ctx *ctx;
+    vt = vga_select(&vt, &ctx);
+    if (vbe_available()) {
+        vbe_set_cursor_visible(visible);
+        return;
+    }
+    ctx->cursor_enabled = visible ? 1 : 0;
+    if (vt == vt_active_index()) {
+        vga_apply_cursor_shape(ctx);
+    }
+}
+
 // 终端切换后由 vt.c 调用：把硬件光标寄存器对准新可见终端的光标。
 void vga_console_switched(void) {
     if (vbe_available()) return;
     int active = vt_active_index();
     vga_update_cursor(&vga_ctxs[active]);
+    vga_apply_cursor_shape(&vga_ctxs[active]);
 }
