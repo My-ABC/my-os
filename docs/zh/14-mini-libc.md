@@ -53,8 +53,8 @@ stdlib、inttypes、setjmp、assert）、`stdio/`、`fs/`、
 
 包装函数把 C 参数装入 ABI 寄存器：
 
-- `eax` = 系统调用大类（`SYS_IO`…`SYS_SIG`）
-- `ebx` = 子操作号
+- `eax` = `(class << 8) | op`——ah = 系统调用大类（`SYS_IO`…`SYS_SIG`），al = 子操作号
+- `ebx` 不属于 ABI（wrapper 仍按 callee-saved 保存/恢复它）
 - `ecx`/`edx`/`esi` = 参数 1–3
 - 返回值在 `eax`
 

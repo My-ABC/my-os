@@ -1,8 +1,8 @@
 # `sys/syscall.h` — raw syscall ABI
 
 Escape hatch for calling the kernel directly. ABI convention:
-`eax` = syscall class, `ebx` = sub-operation, `ecx`/`edx`/`esi` =
-arguments, `int 0x80`, result in `eax`.
+`eax` = `(class << 8) | op` (ah = class, al = op), `ecx`/`edx`/`esi` =
+arguments, `int 0x80`, result in `eax`. `ebx` is unused.
 
 Prefer the typed wrappers in the other headers — raw ops bypass
 `errno` and library-level validation.

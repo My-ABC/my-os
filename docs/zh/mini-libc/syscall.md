@@ -1,7 +1,8 @@
 # `sys/syscall.h` — 原始系统调用 ABI
 
-直接调用内核的逃生通道。ABI 约定：`eax` = 系统调用类，`ebx` =
-子操作，`ecx`/`edx`/`esi` = 参数，`int 0x80`，结果在 `eax`。
+直接调用内核的逃生通道。ABI 约定：`eax` = `(class << 8) | op`
+（ah = 大类，al = 子操作），`ecx`/`edx`/`esi` = 参数，`int 0x80`，
+结果在 `eax`。`ebx` 不使用。
 
 优先使用其他头文件中的类型化封装——裸 op 绕过 `errno` 和库级
 校验。
