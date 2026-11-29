@@ -34,7 +34,7 @@
 - [x] 为 `vbe_put_pixel` 增加坐标边界检查（越界像素串口告警，不再间歇性内核 panic）。
 - [x] 实现虚拟终端：F1/F2 切换的两个 tty，各自运行独立的 `shell3.elf` Ring 3 进程并保留各自屏幕；每 vt 独立的键盘缓冲与前台 pid 槽位，经 `vt_service` 延迟切换，VBE 模式下在 `0xD0000000`–`0xE0000000` 窗口分配离屏帧缓冲，并自动重启各终端的 shell。详见 `docs/zh/15-virtual-terminals.md`。
 - [x] 将 Ring 3 `IO_WRITE` 输出镜像到 COM3（单一全局流，COM1 保留内核侧输出），并扩展 QEMU 测试框架分别采集 COM1/COM3 两路串口。
-- [x] 通过 `shell3_supervisor` vt spawner 开机自动启动 `/shell3.elf` 并在每个终端自动重启；仅当未挂载磁盘或 ELF 缺失/无法装载时才回退到内核 shell。
+- [x] 通过 `shell3_supervisor` vt spawner 开机自动启动 `/boot/shell3.elf` 并在每个终端自动重启；仅当未挂载磁盘或 ELF 缺失/无法装载时才回退到内核 shell。
 
 ### 驱动、控制台与电源
 

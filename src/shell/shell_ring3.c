@@ -4,7 +4,7 @@
  * A port of the kernel shell's command set onto the mini-libc public
  * API (stdio/string/stdlib/fs/unistd/process/signal/console/power/
  * time). Runs as a normal ELF32 user program built against
- * build/libmyc.a and launched via `run shell3.elf`.
+ * build/libmyc.a and launched via `run /boot/shell3.elf`.
  *
  * Line editing is implemented in user space on top of console.h:
  * con_getchar() returns raw key bytes (printable ASCII plus the

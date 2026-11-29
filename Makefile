@@ -174,25 +174,25 @@ run-nographic: build
 run-serial: build
 	qemu-system-i386 -rtc base=utc -kernel $(KERNEL) -serial stdio
 
-# FAT32 磁盘镜像：构建 shell3.elf 并写入镜像根目录。
-# 镜像已存在时用 mtools 原地更新 shell3.elf（保留镜像里其它文件，
-# 包括用 mtools 手动拷入的）；不存在才 mkfs 重建。
-disk: shell3
-	@if test -f "$(DISK)"; then \
-		command -v mcopy >/dev/null 2>&1 || { echo "Error: mtools (mcopy) is required"; exit 1; }; \
-		mcopy -o -i "$(DISK)" "$(SHELL3_ELF)" ::shell3.elf && \
-		echo "Updated shell3.elf in $(DISK)"; \
-	else \
+# FAT32 磁盘镜像布局：
+#   /boot/kernel      内核 raw 镜像（仅存档；引导走 GRUB ISO/-kernel）
+#   /boot/shell3.elf  Ring 3 用户 shell（内核监督器自动启动）
+#   /home/*.elf       用户程序（tetris/snake/guess，存在才写入）
+# 镜像不存在才 mkfs 重建；已存在时经 fat32_image.add_disk_layout 原地
+# 更新并清掉根目录的旧版同名副本，保留其它手工添加的文件。
+disk: shell3 $(KERNEL_RAW)
+	@if test ! -f "$(DISK)"; then \
 		command -v mkfs.fat >/dev/null 2>&1 || { echo "Error: mkfs.fat is required"; exit 1; }; \
 		truncate -s $(DISK_SIZE) "$(DISK)"; \
 		mkfs.fat -F 32 -n MYOS "$(DISK)"; \
-		python3 -c 'import sys; sys.path.insert(0, "test/integration"); \
-			from fat32_image import add_root_file; \
-			from pathlib import Path; \
-			add_root_file("$(DISK)", "shell3.elf", \
-				Path("$(SHELL3_ELF)").read_bytes())'; \
-		echo "Created FAT32 disk image: $(DISK) ($(DISK_SIZE), contains shell3.elf)"; \
 	fi
+	@python3 -c 'import sys; sys.path.insert(0, "test/integration"); \
+		from fat32_image import add_disk_layout; \
+		add_disk_layout("$(DISK)", \
+			{"kernel": "$(KERNEL_RAW)", "shell3.elf": "$(SHELL3_ELF)"}, \
+			{"tetris.elf": "build/tetris.elf", "snake.elf": "build/snake.elf", \
+			 "guess.elf": "build/guess.elf"})'
+	@echo "FAT32 disk image ready: $(DISK) (/boot + /home layout)"
 
 run-disk: build disk
 	qemu-system-i386 -rtc base=utc -kernel $(KERNEL) -drive file=$(DISK),format=raw,if=ide -serial stdio

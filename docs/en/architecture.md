@@ -54,7 +54,7 @@ test/             host contract tests, C suites, QEMU integration tests
 - `boot/boot.asm:start` → early PAE tables → `kmain(multiboot_info)`.
 - `kmain` initializes GDT/TSS, serial, PMM, paging, VBE/VGA/VT, ATA/FAT32,
   IDT, heap self-test, PIC/PIT/keyboard, TSC/RTC, then enters
-  `shell3_supervisor()` — which auto-starts `/shell3.elf` on both virtual
+  `shell3_supervisor()` — which auto-starts `/boot/shell3.elf` on both virtual
   terminals (F1/F2) and falls back to the kernel `start_shell()` when
   no disk is mounted, the file is missing, or vt 0's shell3 spawn
   permanently fails.

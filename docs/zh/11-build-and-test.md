@@ -16,11 +16,13 @@
   （入口 `start`，内核 VMA `0xC0000000`，物理加载 1 MiB）。
 - `make iso` 用 GRUB（`grub-mkrescue`）把 `myos.bin` 封装为
   `myos.iso`。
-- `make disk` 构建 `shell3.elf`（经 `libmyc` + `shell3` 目标）并写入
-  `disk.img`（与测试 ELF 同盘）；已有镜像仅在 `shell3.elf` 更旧
-  **且**根目录项仍然存在时才复用（`test/integration/fat32_image.py`
-  的 `root_file_present` 检查），目录项被删/损坏会强制重建；
-  `make run` 依赖 `iso disk` 并无条件
+- `make disk` 构建 `shell3.elf`（经 `libmyc` + `shell3` 目标），并经
+  `test/integration/fat32_image.py` 的 `add_disk_layout` 按标准布局
+  填充 `disk.img`：`/boot/kernel`（`myos.raw` 内核镜像，仅存档——
+  引导走 GRUB ISO 或 `-kernel` 路径，不使用此文件）、`/boot/shell3.elf`，以及
+  `build/` 下已构建的示例程序 `/home/{tetris,snake,guess}.elf`。
+  已有镜像会被原地更新并清除根目录同名旧副本；以其他方式添加的
+  文件会保留。`make run` 依赖 `iso disk` 并无条件
   挂载该镜像，监督器据此自动启动 Ring 3 shell。其他运行目标：
   `run-kernel`、`run-nographic`、`run-serial`、`run-disk`、
   `run-q35`、`run-q35-nographic`。

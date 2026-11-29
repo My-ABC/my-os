@@ -63,7 +63,7 @@ caller's vt). Shell paths that use it:
 - `run <file>` — reads an ELF32 file from FAT32 into a 1 MiB kernel
   buffer (`FAT32_MAX_FILE_SIZE`) and schedules it foreground on the
   caller's vt (same path as the kernel `run` command and `PROC_EXEC`).
-- `shell3_supervisor`'s vt spawner — loads `/shell3.elf` from FAT32
+- `shell3_supervisor`'s vt spawner — loads `/boot/shell3.elf` from FAT32
   onto each vt.
 - `elf` / `PROC_RUN_USERCODE` — the built-in ELF32 demo linked into the
   kernel image (`boot/elf_demo.asm`).

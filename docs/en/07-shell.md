@@ -85,14 +85,14 @@ directly (`fat32_*`, `ring3_*`, `vga_*`, `printf`).
 
 An experimental user-mode port lives in `src/shell/shell_ring3.c`
 (header `include/shell/shell_ring3.h`), built as `build/shell3.elf`
-by `make shell3` and started with `run shell3.elf`. When the mounted
-disk carries `shell3.elf` at its root — the `disk.img` produced by
+by `make shell3` and started with `run /boot/shell3.elf`. When the mounted
+disk carries `/boot/shell3.elf` — the `disk.img` produced by
 `make disk` — the kernel supervisor (`shell3_supervisor` in
 `kernel.c`) auto-starts it in the foreground and respawns it every
 time it exits or is killed, so `make run` lands directly in the
 Ring 3 shell and never shows the kernel shell. The kernel shell is
 reached whenever vt 0 cannot host shell3 — no disk mounted,
-`shell3.elf` missing or unloadable, or vt 0's spawn permanently
+`/boot/shell3.elf` missing or unloadable, or vt 0's spawn permanently
 failing after retries are exhausted (see
 [15-virtual-terminals.md](15-virtual-terminals.md)). Two virtual terminals (ttys) are provided by
 `src/drivers/vt.c`: F1 selects vt 0 and F2 selects vt 1, each running
@@ -119,4 +119,4 @@ changes — every Ring 3 process shares the kernel key buffer, so reading
 would split the child's keystrokes with this shell. Buffered keys stay
 for the foreground owner and become the shell's type-ahead once it
 exits, matching the kernel shell which halts without consuming keys. Verified under QEMU (`make test-qemu` unaffected;
-manual `run shell3.elf` session exercised every command).
+manual `run /boot/shell3.elf` session exercised every command).

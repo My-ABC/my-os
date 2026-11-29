@@ -34,7 +34,7 @@ This document tracks completed work and the project roadmap. When an item is com
 - [x] Guarded `vbe_put_pixel` against out-of-bounds coordinates (serial diagnostic instead of an intermittent kernel panic).
 - [x] Added virtual terminals: two ttys switched with F1/F2, each running its own `shell3.elf` Ring 3 process with preserved screens; per-vt keyboard buffers and foreground-pid slots, deferred switching via `vt_service`, offscreen VBE backing stores in the `0xD0000000`–`0xE0000000` window, and automatic per-vt shell respawn. See `docs/en/15-virtual-terminals.md`.
 - [x] Routed Ring 3 `IO_WRITE` output to COM3 as a single global mirror (COM1 keeps kernel-side output) and extended the QEMU harness to capture COM1 and COM3 into separate buffers.
-- [x] Booted into `/shell3.elf` through the `shell3_supervisor` vt spawner with auto-restart on every terminal; the kernel shell remains only as a fallback when no disk is mounted or the ELF is missing/unloadable.
+- [x] Booted into `/boot/shell3.elf` through the `shell3_supervisor` vt spawner with auto-restart on every terminal; the kernel shell remains only as a fallback when no disk is mounted or the ELF is missing/unloadable.
 
 ### Drivers, Console, and Power
 

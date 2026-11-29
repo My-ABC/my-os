@@ -50,7 +50,7 @@ store (80x25 VGA text cells, or an offscreen VBE framebuffer stride in
 VBE mode) plus its own foreground PID slot. `vt_service()` — polled by
 the kernel idle loop (`shell3_supervisor` or `shell_read_line`,
 mutually exclusive) — performs deferred switches and respawns dead
-`/shell3.elf` instances. See
+`/boot/shell3.elf` instances. See
 [15-virtual-terminals.md](15-virtual-terminals.md).
 
 ## RTC (`src/drivers/rtc.c`)

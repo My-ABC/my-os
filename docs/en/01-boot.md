@@ -59,7 +59,7 @@ loops.
     `keyboard_init()`, `sti`, `tsc_init()`, `rtc_init()`.
 12. Boot-time VGA/serial banner output and RTC time display.
 13. Demo paths under `PANIC_DEMO` / `ELF_DEMO` / `KEYBOARD_DEMO`;
-    otherwise `shell3_supervisor()` — which auto-starts `/shell3.elf`
+    otherwise `shell3_supervisor()` — which auto-starts `/boot/shell3.elf`
     on both virtual terminals when the disk image provides it, falls
     back to the kernel `start_shell()` when no disk is mounted, the
     file is missing, or vt 0's shell3 spawn permanently fails (5

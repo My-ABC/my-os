@@ -16,11 +16,15 @@ English | [中文](../zh/11-build-and-test.md)
   (entry `start`, kernel VMA `0xC0000000`, physical load 1 MiB).
 - `make iso` wraps `myos.bin` into `myos.iso` via GRUB (`grub-mkrescue`).
 - `make disk` builds `shell3.elf` (via `libmyc` + `shell3` targets) and
-  writes it into `disk.img` next to the test ELFs; an existing image is
-  only reused when `shell3.elf` is older **and** its root-directory
-  entry is still present (`root_file_present` in
-  `test/integration/fat32_image.py`), so a deleted/corrupted entry
-  forces a rebuild; `make run` depends on
+  populates `disk.img` with the standard layout via
+  `add_disk_layout` in `test/integration/fat32_image.py`:
+  `/boot/kernel` (the `myos.raw` image, archival only — booting goes
+  through the GRUB ISO or `-kernel` paths, not this file),
+  `/boot/shell3.elf`,
+  and `/home/{tetris,snake,guess}.elf` for whichever example ELFs
+  exist under `build/`. An existing image is updated in place and
+  stale root-level copies of the same basenames are removed; files
+  added by other means are preserved. `make run` depends on
   `iso disk` and attaches the image unconditionally, so the supervisor
   auto-starts the Ring 3 shells. Other run targets: `run-kernel`,
   `run-nographic`, `run-serial`, `run-disk`, `run-q35`, `run-q35-nographic`.

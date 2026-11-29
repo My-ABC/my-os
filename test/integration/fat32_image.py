@@ -5,124 +5,272 @@ from pathlib import Path
 from common import IntegrationFailure, ROOT
 
 
-def add_root_file(image_path, filename, contents):
-    image = bytearray(Path(image_path).read_bytes())
-    bytes_per_sector = int.from_bytes(image[11:13], "little")
-    sectors_per_cluster = image[13]
-    reserved_sectors = int.from_bytes(image[14:16], "little")
-    fat_count = image[16]
-    sectors_per_fat = int.from_bytes(image[36:40], "little")
-    total_sectors = int.from_bytes(image[32:36], "little")
-    root_cluster = int.from_bytes(image[44:48], "little") & 0x0FFFFFFF
-
-    if bytes_per_sector != 512 or sectors_per_cluster == 0 or fat_count == 0:
-        raise IntegrationFailure("mkfs.fat produced an unsupported FAT32 image")
-
-    cluster_size = bytes_per_sector * sectors_per_cluster
-    data_start_sector = reserved_sectors + fat_count * sectors_per_fat
-    data_cluster_count = (total_sectors - data_start_sector) // sectors_per_cluster
-    fat_start = reserved_sectors * bytes_per_sector
-    data_start = data_start_sector * bytes_per_sector
-    fat_size = sectors_per_fat * bytes_per_sector
-    cluster_count = max(1, (len(contents) + cluster_size - 1) // cluster_size)
-
+def _short_name(filename):
+    """11-byte FAT 8.3 short name. Directories and extensionless
+    names (e.g. "kernel") are allowed."""
+    name = filename.upper()
+    base, _, extension = name.partition(".")
     try:
-        base_name, extension = filename.upper().split(".", 1)
-        short_name = base_name.encode("ascii").ljust(8, b" ") + \
+        short_name = base.encode("ascii").ljust(8, b" ") + \
             extension.encode("ascii").ljust(3, b" ")
-    except (UnicodeEncodeError, ValueError) as error:
+    except UnicodeEncodeError as error:
         raise IntegrationFailure(f"invalid 8.3 test filename: {filename}") from error
-    if len(base_name) > 8 or len(extension) > 3 or len(short_name) != 11:
+    if len(base) > 8 or len(extension) > 3 or len(short_name) != 11:
         raise IntegrationFailure(f"test filename does not fit FAT 8.3: {filename}")
+    return short_name
 
-    def fat_value(cluster):
-        offset = fat_start + cluster * 4
-        return int.from_bytes(image[offset:offset + 4], "little") & 0x0FFFFFFF
 
-    def set_fat_value(cluster, value):
-        for fat_index in range(fat_count):
-            offset = fat_start + fat_index * fat_size + cluster * 4
-            image[offset:offset + 4] = value.to_bytes(4, "little")
+class _Fat32Image:
+    """Minimal FAT32 writer for test/disk images: allocates cluster
+    chains, maintains every FAT copy, and creates directory entries —
+    including subdirectories carrying "." and ".." entries — without
+    depending on mtools."""
 
-    def free_cluster_chain(first_cluster):
+    END_CLUSTER = 0x0FFFFFF8
+
+    def __init__(self, image_path):
+        self.path = Path(image_path)
+        image = self.path.read_bytes()
+        self.image = bytearray(image)
+        b = self.image
+        self.bytes_per_sector = int.from_bytes(b[11:13], "little")
+        self.sectors_per_cluster = b[13]
+        self.reserved_sectors = int.from_bytes(b[14:16], "little")
+        self.fat_count = b[16]
+        self.sectors_per_fat = int.from_bytes(b[36:40], "little")
+        self.total_sectors = int.from_bytes(b[32:36], "little")
+        if self.total_sectors == 0:
+            self.total_sectors = (int.from_bytes(b[19:21], "little") *
+                                  self.bytes_per_sector)
+        self.root_cluster = int.from_bytes(b[44:48], "little") & 0x0FFFFFFF
+        if (self.bytes_per_sector != 512 or self.sectors_per_cluster == 0
+                or self.fat_count == 0):
+            raise IntegrationFailure(
+                "mkfs.fat produced an unsupported FAT32 image")
+        self.cluster_size = self.bytes_per_sector * self.sectors_per_cluster
+        self.data_start = ((self.reserved_sectors +
+                            self.fat_count * self.sectors_per_fat) *
+                           self.bytes_per_sector)
+        self.fat_start = self.reserved_sectors * self.bytes_per_sector
+        self.fat_size = self.sectors_per_fat * self.bytes_per_sector
+        self.data_cluster_count = max(
+            1, (self.total_sectors * self.bytes_per_sector -
+                self.data_start) // self.cluster_size)
+
+    def fat_value(self, cluster):
+        offset = self.fat_start + cluster * 4
+        return int.from_bytes(self.image[offset:offset + 4],
+                              "little") & 0x0FFFFFFF
+
+    def set_fat_value(self, cluster, value):
+        for fat_index in range(self.fat_count):
+            offset = (self.fat_start + fat_index * self.fat_size +
+                      cluster * 4)
+            self.image[offset:offset + 4] = value.to_bytes(4, "little")
+
+    def free_cluster_chain(self, first_cluster):
         cluster = first_cluster
-        for _ in range(data_cluster_count + 2):
-            if cluster < 2 or cluster >= 0x0FFFFFF8:
+        for _ in range(self.data_cluster_count + 2):
+            if cluster < 2 or cluster >= self.END_CLUSTER:
                 return
-            nxt = fat_value(cluster)
-            set_fat_value(cluster, 0)
+            nxt = self.fat_value(cluster)
+            self.set_fat_value(cluster, 0)
             cluster = nxt
 
-    # Scan the whole root directory once: collect free slots and any
-    # existing entry for this filename (re-added files update in place
-    # instead of accumulating duplicate directory entries).
-    free_slot_offset = None
-    existing_slot_offset = None
-    existing_first_cluster = 0
-    cluster = root_cluster
-    for _ in range(data_cluster_count):
-        directory_offset = data_start + (cluster - 2) * cluster_size
-        for offset in range(0, cluster_size, 32):
-            entry_offset = directory_offset + offset
-            if image[entry_offset] == 0x00:
-                if free_slot_offset is None:
-                    free_slot_offset = entry_offset
-                continue
-            if image[entry_offset] == 0xE5:
-                if free_slot_offset is None:
-                    free_slot_offset = entry_offset
-                continue
-            if image[entry_offset + 11] == 0x0F:
-                continue
-            if bytes(image[entry_offset:entry_offset + 11]) == short_name:
-                existing_slot_offset = entry_offset
-                existing_first_cluster = (
-                    (image[entry_offset + 20] |
-                     (image[entry_offset + 21] << 8)) << 16) | \
-                    int.from_bytes(image[entry_offset + 26:entry_offset + 28],
-                                   "little")
-        if existing_slot_offset is not None:
-            break
-        cluster = fat_value(cluster)
-        if cluster < 2 or cluster >= 0x0FFFFFF8:
-            break
+    def alloc_clusters(self, count):
+        free_clusters = [
+            cluster for cluster in range(2, self.data_cluster_count + 2)
+            if self.fat_value(cluster) == 0
+        ][:count]
+        if len(free_clusters) != count:
+            raise IntegrationFailure(
+                "no free clusters for FAT32 test executable")
+        for index, cluster in enumerate(free_clusters):
+            self.set_fat_value(
+                cluster,
+                free_clusters[index + 1] if index + 1 < len(free_clusters)
+                else 0x0FFFFFFF)
+        return free_clusters
 
-    if existing_slot_offset is not None:
-        free_cluster_chain(existing_first_cluster)
+    def cluster_offset(self, cluster):
+        return self.data_start + (cluster - 2) * self.cluster_size
 
-    free_clusters = [
-        cluster for cluster in range(2, data_cluster_count + 2)
-        if fat_value(cluster) == 0
-    ][:cluster_count]
-    if len(free_clusters) != cluster_count:
-        raise IntegrationFailure("no free clusters for FAT32 test executable")
+    @staticmethod
+    def _entry_first_cluster(image, entry_offset):
+        entry = image[entry_offset:entry_offset + 32]
+        return (((entry[20] | (entry[21] << 8)) << 16) |
+                int.from_bytes(entry[26:28], "little"))
 
-    for index, cluster in enumerate(free_clusters):
-        next_cluster = (
-            free_clusters[index + 1]
-            if index + 1 < len(free_clusters) else 0x0FFFFFFF
-        )
-        set_fat_value(cluster, next_cluster)
-        data_offset = data_start + (cluster - 2) * cluster_size
-        chunk = contents[index * cluster_size:(index + 1) * cluster_size]
-        image[data_offset:data_offset + cluster_size] = chunk.ljust(cluster_size, b"\0")
+    def scan_dir(self, first_cluster, short_name):
+        """Walk one directory's cluster chain looking for `short_name`.
+        Returns (free_slot_offset, existing_slot_offset,
+        existing_first_cluster); either slot may be None."""
+        free_slot_offset = None
+        existing_slot_offset = None
+        existing_first_cluster = 0
+        cluster = first_cluster
+        for _ in range(self.data_cluster_count):
+            base = self.cluster_offset(cluster)
+            for offset in range(0, self.cluster_size, 32):
+                entry_offset = base + offset
+                marker = self.image[entry_offset]
+                if marker in (0x00, 0xE5):
+                    if free_slot_offset is None:
+                        free_slot_offset = entry_offset
+                    continue
+                if self.image[entry_offset + 11] == 0x0F:
+                    continue
+                if (bytes(self.image[entry_offset:entry_offset + 11]) ==
+                        short_name):
+                    existing_slot_offset = entry_offset
+                    existing_first_cluster = self._entry_first_cluster(
+                        self.image, entry_offset)
+            if existing_slot_offset is not None:
+                break
+            cluster = self.fat_value(cluster)
+            if cluster < 2 or cluster >= self.END_CLUSTER:
+                break
+        return (free_slot_offset, existing_slot_offset,
+                existing_first_cluster)
 
-    if existing_slot_offset is not None:
-        slot_offset = existing_slot_offset
-    elif free_slot_offset is not None:
-        slot_offset = free_slot_offset
-    else:
-        raise IntegrationFailure("no free root directory slot for FAT32 test executable")
+    def put_file(self, dir_cluster, filename, contents):
+        """Write `contents` as `filename` inside the directory whose
+        cluster chain starts at `dir_cluster`, updating in place when
+        the name already exists."""
+        short_name = _short_name(filename)
+        cluster_count = max(1, (len(contents) + self.cluster_size - 1) //
+                            self.cluster_size)
+        free_slot, existing_slot, existing_first = self.scan_dir(
+            dir_cluster, short_name)
+        if existing_slot is not None:
+            self.free_cluster_chain(existing_first)
+        clusters = self.alloc_clusters(cluster_count)
+        for index, cluster in enumerate(clusters):
+            data_offset = self.cluster_offset(cluster)
+            chunk = contents[index * self.cluster_size:
+                              (index + 1) * self.cluster_size]
+            self.image[data_offset:data_offset + self.cluster_size] = \
+                chunk.ljust(self.cluster_size, b"\0")
+        slot = (existing_slot if existing_slot is not None
+                else free_slot)
+        if slot is None:
+            raise IntegrationFailure(
+                "no free directory slot for FAT32 test executable")
+        entry = bytearray(self.image[slot:slot + 32])
+        entry[:11] = short_name
+        entry[11] = 0x20
+        first_cluster = clusters[0]
+        entry[20:22] = (first_cluster >> 16).to_bytes(2, "little")
+        entry[26:28] = (first_cluster & 0xFFFF).to_bytes(2, "little")
+        entry[28:32] = len(contents).to_bytes(4, "little")
+        self.image[slot:slot + 32] = entry
 
-    entry = bytearray(image[slot_offset:slot_offset + 32])
-    entry[:11] = short_name
-    entry[11] = 0x20
-    first_cluster = free_clusters[0]
-    entry[20:22] = (first_cluster >> 16).to_bytes(2, "little")
-    entry[26:28] = (first_cluster & 0xFFFF).to_bytes(2, "little")
-    entry[28:32] = len(contents).to_bytes(4, "little")
-    image[slot_offset:slot_offset + 32] = entry
-    Path(image_path).write_bytes(image)
+    def ensure_dir(self, parent_cluster, dirname):
+        """Return the first cluster of `dirname` inside `parent_cluster`,
+        creating the directory (parent entry + "." / ".." cluster) when
+        missing."""
+        short_name = _short_name(dirname)
+        free_slot, existing_slot, _ = self.scan_dir(parent_cluster,
+                                                  short_name)
+        if existing_slot is not None:
+            if self.image[existing_slot + 11] & 0x10:
+                return self._entry_first_cluster(self.image, existing_slot)
+            raise IntegrationFailure(
+                f"FAT32 path component is not a directory: {dirname}")
+        (cluster,) = self.alloc_clusters(1)
+        base = self.cluster_offset(cluster)
+        self.image[base:base + self.cluster_size] = \
+            b"\0" * self.cluster_size
+        dot = bytearray(32)
+        dot[:11] = b"." + b" " * 10
+        dot[11] = 0x10
+        dotdot = bytearray(32)
+        dotdot[:11] = b".." + b" " * 9
+        dotdot[11] = 0x10
+        for entry, target in ((dot, cluster), (dotdot, parent_cluster)):
+            entry[20:22] = (target >> 16).to_bytes(2, "little")
+            entry[26:28] = (target & 0xFFFF).to_bytes(2, "little")
+        self.image[base:base + 32] = dot
+        self.image[base + 32:base + 64] = dotdot
+        if free_slot is None:
+            raise IntegrationFailure(
+                "no free directory slot for FAT32 subdirectory")
+        entry = bytearray(self.image[free_slot:free_slot + 32])
+        entry[:11] = short_name
+        entry[11] = 0x10
+        entry[20:22] = (cluster >> 16).to_bytes(2, "little")
+        entry[26:28] = (cluster & 0xFFFF).to_bytes(2, "little")
+        entry[28:32] = (0).to_bytes(4, "little")
+        self.image[free_slot:free_slot + 32] = entry
+        return cluster
+
+    def remove_file(self, path):
+        """Delete the file at `path` (root-relative, "/" separators):
+        free its cluster chain and mark the slot 0xE5. Missing paths
+        and directories are ignored."""
+        parts = [p for p in path.split("/") if p not in ("", ".")]
+        if not parts:
+            return
+        dir_cluster = self.root_cluster
+        for component in parts[:-1]:
+            _, slot, _ = self.scan_dir(dir_cluster, _short_name(component))
+            if slot is None or not (self.image[slot + 11] & 0x10):
+                return
+            dir_cluster = self._entry_first_cluster(self.image, slot)
+        _, slot, first_cluster = self.scan_dir(dir_cluster,
+                                             _short_name(parts[-1]))
+        if slot is None or (self.image[slot + 11] & 0x10):
+            return
+        self.free_cluster_chain(first_cluster)
+        self.image[slot] = 0xE5
+
+    def save(self):
+        self.path.write_bytes(self.image)
+
+
+def add_root_file(image_path, filename, contents):
+    fs = _Fat32Image(image_path)
+    fs.put_file(fs.root_cluster, filename, contents)
+    fs.save()
+
+
+def add_file(image_path, path, contents):
+    """Add or replace `path` (e.g. "boot/shell3.elf"), creating missing
+    intermediate directories as needed."""
+    fs = _Fat32Image(image_path)
+    parts = [p for p in path.replace("\\", "/").split("/")
+             if p not in ("", ".")]
+    if not parts:
+        raise IntegrationFailure("empty FAT32 path")
+    dir_cluster = fs.root_cluster
+    for component in parts[:-1]:
+        dir_cluster = fs.ensure_dir(dir_cluster, component)
+    fs.put_file(dir_cluster, parts[-1], contents)
+    fs.save()
+
+
+def add_disk_layout(image_path, boot_files, home_files):
+    """Standard MyOS volume layout: /boot holds the kernel image and
+    shell3.elf (plus any extra boot_files entries), /home holds the
+    user ELFs from home_files. Sources that do not exist are skipped.
+    Legacy root-level copies of the same basenames are removed so the
+    layout stays clean across rebuilds."""
+    fs = _Fat32Image(image_path)
+    boot = fs.ensure_dir(fs.root_cluster, "boot")
+    home = fs.ensure_dir(fs.root_cluster, "home")
+    for arcname, src in boot_files.items():
+        src_path = Path(src)
+        if not src_path.is_file():
+            continue
+        fs.put_file(boot, arcname, src_path.read_bytes())
+        fs.remove_file(arcname)
+    for arcname, src in home_files.items():
+        src_path = Path(src)
+        if not src_path.is_file():
+            continue
+        fs.put_file(home, arcname, src_path.read_bytes())
+        fs.remove_file(arcname)
+    fs.save()
 
 
 def root_file_present(image_path, filename):
@@ -309,5 +457,5 @@ def create_shell3_test_disk(directory):
     if not shell3.is_file():
         raise IntegrationFailure(
             "build/shell3.elf is required; run `make shell3` first")
-    add_root_file(disk_path, "shell3.elf", shell3.read_bytes())
+    add_file(disk_path, "boot/shell3.elf", shell3.read_bytes())
     return disk_path

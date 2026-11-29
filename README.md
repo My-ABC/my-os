@@ -71,17 +71,20 @@ make iso            # gen iso file
 make test           # run host-side tests for kernel routines
 make test-qemu      # build and run the bounded headless QEMU integration suite
 make test-qemu-highmem  # QEMU -m 6G: allocate/map/test/free a page above 4 GiB
-make disk           # create disk.img (64 MB FAT32) containing shell3.elf
+make disk           # create disk.img (64 MB FAT32): /boot/{kernel,shell3.elf} + /home user ELFs
 make run            # build the ISO + disk image and boot with the disk attached
 make run-disk       # create disk.img if needed and boot -kernel with it attached
 ```
 
 At startup the kernel probes the primary-master ATA device. If a disk is
 present, it automatically runs the Shell disk initialization, which mounts a
-supported FAT32 volume. `make disk` builds `disk.img` with `shell3.elf` at its
-root; when that file is present the kernel supervisor auto-starts the Ring 3
-shell and respawns it whenever it exits, so `make run` lands directly in the
-user shell.
+supported FAT32 volume. `make disk` builds `disk.img` with the standard
+layout — `/boot/kernel` (archival copy of `myos.raw`), `/boot/shell3.elf`,
+and `/home/{tetris,snake,guess}.elf` for the example games that have been
+built; when `/boot/shell3.elf` is present the kernel supervisor auto-starts
+the Ring 3 shell and respawns it whenever it exits, so `make run` lands
+directly in the user shell. Run a game with `run /home/tetris.elf` (or
+`cd /home` first, then `run tetris.elf`).
 
 Tests are grouped by purpose under `test/`: `python/` contains the host Python
 tests and small source-contract suites, `c/` contains host C test programs,

@@ -71,12 +71,12 @@
 
 实验性用户态移植位于 `src/shell/shell_ring3.c`（头文件
 `include/shell/shell_ring3.h`），由 `make shell3` 构建为
-`build/shell3.elf`，用 `run shell3.elf` 启动。当挂载的磁盘根目录
-带有 `shell3.elf` 时——`make disk` 生成的 `disk.img`——内核监督器
+`build/shell3.elf`，用 `run /boot/shell3.elf` 启动。当挂载的磁盘带有
+`/boot/shell3.elf` 时——`make disk` 生成的 `disk.img`——内核监督器
 （`kernel.c` 中的 `shell3_supervisor`）会将其置于前台自动启动，
 并在每次退出或被杀后自动重启，因此 `make run` 开机即进入 Ring 3
 Shell，永远看不到内核 Shell。只要 vt 0 无法承载 shell3 就会进入
-内核 Shell——未挂载磁盘、`shell3.elf` 缺失/无法加载，或 vt 0
+内核 Shell——未挂载磁盘、`/boot/shell3.elf` 缺失/无法加载，或 vt 0
 spawn 重试耗尽后永久失败（见
 [15-virtual-terminals.md](15-virtual-terminals.md)）。`src/drivers/vt.c` 提供两个虚拟
 终端（tty）：F1 切换到 vt 0，F2 切换到 vt 1，各自并发运行一个
@@ -98,5 +98,5 @@ Ctrl+C 以投递的 `SIGINT` 形式到达。当前台有其他进程时编辑器
 Ring 3 进程共享内核键盘缓冲，继续读键会与子进程平分按键。缓冲
 的按键留给前台进程，子进程退出后成为 Shell 的 type-ahead，与
 内核 Shell 不消费按键直接 halt 的策略一致。已在 QEMU 下
-验证（`make test-qemu` 不受影响；手动 `run shell3.elf` 会话
+验证（`make test-qemu` 不受影响；手动 `run /boot/shell3.elf` 会话
 覆盖全部命令）。

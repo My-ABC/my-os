@@ -56,7 +56,7 @@
 - `run <file>` —— 从 FAT32 把 ELF32 文件读入 1 MiB 内核缓冲
   （`FAT32_MAX_FILE_SIZE`），以前台身份调度到调用者 vt（内核
   `run` 命令与 `PROC_EXEC` 同路径）。
-- `shell3_supervisor` 的 vt spawner —— 从 FAT32 把 `/shell3.elf`
+- `shell3_supervisor` 的 vt spawner —— 从 FAT32 把 `/boot/shell3.elf`
   加载到每个 vt。
 - `elf` / `PROC_RUN_USERCODE` —— 链接进内核镜像的 ELF32 内建演示
   （`boot/elf_demo.asm`）。

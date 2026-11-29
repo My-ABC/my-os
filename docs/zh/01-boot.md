@@ -52,7 +52,7 @@ GRUB 据此把内核加载到物理 1 MiB 并跳转到 `start`，`%ebx` 为 Mult
     `keyboard_init()`、`sti`、`tsc_init()`、`rtc_init()`。
 12. 启动期 VGA/串口 banner 与 RTC 时间显示。
 13. `PANIC_DEMO` / `ELF_DEMO` / `KEYBOARD_DEMO` 宏控制的演示路径；
-    否则进入 `shell3_supervisor()`——磁盘镜像提供 `/shell3.elf` 时在
+    否则进入 `shell3_supervisor()`——磁盘镜像提供 `/boot/shell3.elf` 时在
     两个虚拟终端上自动启动，未挂载磁盘、文件缺失，或 vt 0 的
     shell3 拉起永久失败（5 次瞬时重试后 ELF 错误锁存
     `spawn_failed`）时回退内核 `start_shell()`，并通过

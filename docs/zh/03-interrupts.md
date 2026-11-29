@@ -43,7 +43,7 @@ F1 选 vt 0，F2 选 vt 1。每个 vt 拥有私有屏幕备份（VGA 文本模�
 80x25 cell 拷贝，VBE 模式为离屏帧缓冲 stride）和独立的前台 PID 槽。
 `vt_service()` 由内核空闲循环轮询（`shell3_supervisor` 或
 `shell_read_line`，两者互斥），执行延迟切换并重启死亡的
-`/shell3.elf`。详见 [15-virtual-terminals.md](15-virtual-terminals.md)。
+`/boot/shell3.elf`。详见 [15-virtual-terminals.md](15-virtual-terminals.md)。
 
 ## RTC（`src/drivers/rtc.c`）
 

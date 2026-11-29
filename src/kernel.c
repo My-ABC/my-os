@@ -77,7 +77,7 @@ halt:
 }
 #endif
 
-/* Boot supervisor: when the mounted FAT32 disk carries /shell3.elf,
+/* Boot supervisor: when the mounted FAT32 disk carries /boot/shell3.elf,
  * run it on vt 0 and let the vt layer keep a shell3 alive on every
  * virtual terminal (F1/F2 switch between them; each exit or kill is
  * respawned). The kernel shell is only reached when no disk is
@@ -98,12 +98,12 @@ static int shell3_spawn_on_vt(int vt) {
     {
         uint32_t fsize = 0U;
         int is_dir = 0;
-        if (fat32_stat("/shell3.elf", &fsize, &is_dir) == 0 &&
+        if (fat32_stat("/boot/shell3.elf", &fsize, &is_dir) == 0 &&
             (is_dir != 0 || fsize > FAT32_MAX_FILE_SIZE)) {
             return -2;
         }
     }
-    if (fat32_read_file("/shell3.elf", shell3_image, FAT32_MAX_FILE_SIZE,
+    if (fat32_read_file("/boot/shell3.elf", shell3_image, FAT32_MAX_FILE_SIZE,
                         &size) != 0) {
         return VT_SPAWN_RETRY;
     }
@@ -124,7 +124,7 @@ static void shell3_supervisor(void) {
         start_shell();
         return;
     }
-    serial_print("[SHELL] Auto-started /shell3.elf (Ring 3 shell)\n");
+    serial_print("[SHELL] Auto-started /boot/shell3.elf (Ring 3 shell)\n");
     for (;;) {
         vt_service();
         if (vt_needs_ring0_fallback()) {
