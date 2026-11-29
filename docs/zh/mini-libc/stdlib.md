@@ -104,8 +104,9 @@ PRNG、排序/查找及杂项辅助函数。
 - **返回值**：`rand` 返回 `[0, RAND_MAX]`；`RAND_MAX` 为
   `0x7FFFFFFF`。
 - **详细说明**：CPU 支持 `RDRAND` 指令时（CPUID.1:ECX 第 30 位，
-  仅检测一次）优先使用硬件随机数；否则回退到 xorshift32，种子由
-  `RDTSC` 与 PID 混合一次性生成。调用 `srand` 会强制走确定性
+  仅检测一次）优先使用硬件随机数；否则回退到 xorshift32，其一次性
+  种子优先使用 `RDSEED`（CPUID.7.0:EBX 第 18 位，CF=0 时重试），
+  不可用时再由 `RDTSC` 与 PID 混合生成。调用 `srand` 会强制走确定性
   xorshift 路径，之后无法再启用硬件路径。
 
 ## 排序与查找
