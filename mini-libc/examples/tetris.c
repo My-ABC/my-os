@@ -125,6 +125,14 @@ static int getchar_nb(void) {
     return (int)syscall0(SYS_IO, IO_GETCHAR_NB);
 }
 
+/* Ctrl+C kills the process via SIGINT — restore the cursor first so
+ * it does not stay hidden after we are gone. */
+static void on_sigint(int sig) {
+    (void)sig;
+    con_cursor_show();
+    _exit(130);
+}
+
 static unsigned long drop_us(void) {
     /* 初始 500ms，每满 5 行消 -50ms，下限 80ms */
     long us = 500000L - (lines / 5) * 50000L;
@@ -422,6 +430,8 @@ int main(void) {
     last_tsc = rdtsc();
 
     con_clear();                 /* 只在开局清屏一次 */
+    signal(SIGINT, on_sigint);
+    con_cursor_hide();
     build_canvas();
     flush();                     /* sh 全 0 → 首帧整画布画出 */
 
@@ -447,6 +457,7 @@ int main(void) {
         usleep(TICK_US);          /* 10ms 轮询节拍，期间不重绘 */
     }
 
+    con_cursor_show();           /* Game Over / 退出恢复光标 */
     con_clear();                 /* Game Over / 退出时才再清屏 */
     if (over)
         printf("Game Over, score=%d\n", (int)score);

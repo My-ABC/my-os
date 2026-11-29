@@ -114,9 +114,19 @@ static void step(void) {
     }
 }
 
+/* Ctrl+C kills the process via SIGINT — restore the cursor first so
+ * it does not stay hidden after we are gone. */
+static void on_sigint(int sig) {
+    (void)sig;
+    con_cursor_show();
+    _exit(130);
+}
+
 int main(void) {
     int c;
     srand((unsigned)time(0));
+    signal(SIGINT, on_sigint);
+    con_cursor_hide();
     len = 3;
     sx[0] = W / 2; sy[0] = H / 2;
     sx[1] = sx[0] - 1; sy[1] = sy[0];
@@ -134,5 +144,6 @@ int main(void) {
         build_frame();
         usleep(TICK_US);
     }
+    con_cursor_show();   /* 游戏结束（撞墙/满板）恢复光标 */
     return 0;
 }
