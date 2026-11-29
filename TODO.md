@@ -251,6 +251,13 @@ This document tracks completed work and the project roadmap. When an item is com
 - [ ] **Port glibc**
   - > **Deprecated — not planned for now.** glibc's dynamic-linker, NSS, and locale architecture is far heavier than musl; revisit only if a concrete program requires glibc-only extensions.
 
+## Installation and Media
+
+- [ ] **OS installation with CRC32 verification**
+  - [ ] Add an install path that writes the bootable image (`build/boot.img` MBR+kernel, and/or the GRUB `myos.iso`) to a target device or image file.
+  - [ ] Compute CRC32 checksums over the written payload and verify them after writing, so corrupt or truncated installs are detected instead of silently booting garbage.
+  - [ ] Choose the checksum carrier (metadata block inside the image vs. sidecar file) and expose a `make` target / shell command that installs and then verifies.
+
 ## Testing and Quality Assurance
 
 - [ ] **Automate code-quality assurance (static analysis and fuzzing)**
