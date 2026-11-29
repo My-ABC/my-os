@@ -461,7 +461,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P1
 
-#### R5-N1 ring3 shell 的 `rm -f`/`rmdir -f` 可对 `.`、`..` 及 cwd 祖先递归清空，无任何保护 ⬜
+#### R5-N1 ring3 shell 的 `rm -f`/`rmdir -f` 可对 `.`、`..` 及 cwd 祖先递归清空，无任何保护 ✅已修
 
 `src/shell/shell_ring3.c:882-954`：`cmd_rm -f`/`cmd_rmdir -f` 直接调 `rm_recursive(path,0)`（531-550 行），后者对目录先 `read_dirents` 逐子项递归删除、最后 `fs_rmdir(path)`。**没有任何等价于内核 shell `disk_path_contains_current`（`src/shell/shell.c:791-822`，`cmd_rmdir` 用它拒绝删除 cwd/祖先）的检查**——内核 shell 只允许删空目录且有祖先保护，ring3 shell 连这层都没有。
 
@@ -470,6 +470,8 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 - `fs_rmdir(".")`/`fs_rmdir("..")` 非递归路径同样可达：`rmdir .` 在 cwd 非空时失败，但 `rmdir` 空目录场景下 `rmdir .`/`rmdir ..` 会删掉 cwd/父目录入口本身。
 
 建议：ring3 shell 增加与 `disk_path_contains_current` 等价的检查（解析目标绝对路径后，若其是 cwd 或 cwd 的祖先则拒绝），`rm_recursive`/`cmd_rmdir`/`cmd_rm` 三处入口统一拦截；或在 syscall 层 `FS_RMDIR`/`FS_UNLINK` 拒绝目标等于/包含 `g_cwd` 的路径（注意 `g_cwd` 是全局的，多 vt 共享 cwd——按进程保护更合理，但最小修复是 shell 层）。
+
+**修复（已落地）**：采用 shell 层方案——`shell_ring3.c` 新增 `path_absolute()`（用户态实现 `fat32_resolve_path` 等价语义：相对路径拼 cwd、折叠 `//`、解析 `.`/`..`）+ `path_is_cwd_or_ancestor()`（规范化绝对路径与 `fs_getcwd` 结果做 '/' 边界前缀比较，`/` 特判为全包含）+ `rm_check_target()` 统一拦截；`cmd_rm`/`cmd_rmdir` 在参数解析后、`fs_stat`/`rm_recursive`/`fs_rmdir` 前调用，force 与非 force 路径全覆盖（含 `rmdir .`/`rmdir ..` 非递归情形）。QEMU 实测 19 项检查全过：`rm -f .`/`..`/`/`、`rmdir .`/`-f /`、cwd 内 `rm -f ..` 与 `rm -f <cwd>`、`rm -f ../..` 均被拒绝且父目录完好；cwd 内删文件、父目录 `rmdir` 空目录、`rm -f` 递归删树、`rm` 普通文件全部正常。`make test` 47/47。
 
 ### P2
 

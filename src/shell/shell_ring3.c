@@ -154,6 +154,84 @@ int path_within(const char *src, const char *dst) {
     return dst[slen] == '/' || dst[slen] == '\0';
 }
 
+/* Resolve `path` (absolute or cwd-relative) into a normalized absolute
+ * path: collapses duplicate slashes, drops '.', resolves '..'. Mirrors
+ * fat32_resolve_path so the guard below sees the same path the kernel
+ * FS syscalls will operate on. Returns 0, or -1 on overflow. */
+static int path_absolute(const char *path, char *out, size_t size) {
+    char combined[PATH_MAX * 2];
+    char cwd[PATH_MAX];
+    size_t len;
+
+    if (fs_getcwd(cwd, sizeof(cwd)) < 0) return -1;
+    if (path[0] == '/') {
+        len = strlen(path);
+        if (len >= sizeof(combined)) return -1;
+        memcpy(combined, path, len + 1);
+    } else {
+        size_t cwd_len = strlen(cwd);
+        size_t path_len = strlen(path);
+        int sep = cwd_len > 1 && path_len > 0;
+        len = cwd_len + (size_t)sep + path_len;
+        if (len >= sizeof(combined)) return -1;
+        memcpy(combined, cwd, cwd_len);
+        if (sep) combined[cwd_len] = '/';
+        memcpy(combined + cwd_len + sep, path, path_len + 1);
+    }
+
+    size_t out_len = 0;
+    out[out_len++] = '/';
+    size_t pos = 0;
+    while (pos < len) {
+        while (pos < len && combined[pos] == '/') ++pos;
+        size_t start = pos;
+        while (pos < len && combined[pos] != '/') ++pos;
+        size_t comp = pos - start;
+        if (comp == 0 || (comp == 1 && combined[start] == '.'))
+            continue;
+        if (comp == 2 && combined[start] == '.' &&
+            combined[start + 1] == '.') {
+            while (out_len > 1 && out[out_len - 1] != '/') --out_len;
+            if (out_len > 1) --out_len;
+            continue;
+        }
+        size_t sep = out_len > 1;
+        if (out_len + sep + comp + 1 > size) return -1;
+        if (sep) out[out_len++] = '/';
+        memcpy(out + out_len, combined + start, comp);
+        out_len += comp;
+    }
+    out[out_len] = '\0';
+    return 0;
+}
+
+/* 1 if normalized absolute `target` is the cwd or one of its ancestors:
+ * removing it would orphan g_cwd (a single global shared by all
+ * processes/vts) and break every later relative path resolution. */
+static int path_is_cwd_or_ancestor(const char *target) {
+    char cwd[PATH_MAX];
+    size_t tlen, clen;
+    if (fs_getcwd(cwd, sizeof(cwd)) < 0) return 0;
+    tlen = strlen(target);
+    clen = strlen(cwd);
+    if (tlen > clen) return 0;
+    if (tlen == 1 && target[0] == '/') return 1;   /* root contains all */
+    if (strncmp(target, cwd, tlen) != 0) return 0;
+    return tlen == clen || cwd[tlen] == '/';
+}
+
+/* Shared rm/rmdir guard: refuse targets that are the cwd or an
+ * ancestor of it (covers '.', '..', and absolute spellings alike). */
+static int rm_check_target(const char *arg) {
+    char abs[PATH_MAX];
+    if (path_absolute(arg, abs, sizeof(abs)) == 0 &&
+        path_is_cwd_or_ancestor(abs)) {
+        printf("Cannot remove the current directory or one of its parents\n");
+        return -1;
+    }
+    return 0;
+}
+
 int parse_pid(const char *s, uint32_t *out) {
     uint32_t pid = 0;
     if (*s == '\0') return -1;
@@ -890,6 +968,7 @@ static int cmd_rm(int argc, char *argv[]) {
         printf("Usage: rm [-f] <file-or-dir>\n");
         return -1;
     }
+    if (rm_check_target(argv[idx]) != 0) return -1;
     int rc;
     if (fs_stat(argv[idx]) == -2) {
         if (!force) {
@@ -944,6 +1023,7 @@ static int cmd_rmdir(int argc, char *argv[]) {
         printf("Usage: rmdir [-f] <dir>\n");
         return -1;
     }
+    if (rm_check_target(argv[idx]) != 0) return -1;
     int rc = force ? rm_recursive(argv[idx], 0) : fs_rmdir(argv[idx]);
     if (rc != 0) {
         printf("Unable to remove %s\n", argv[idx]);
