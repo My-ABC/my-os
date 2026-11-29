@@ -91,6 +91,7 @@ This document tracks completed work and the project roadmap. When an item is com
 - [ ] **Extend virtual-terminal support**
   - [ ] Support more than two terminals (extend the vt array, per-vt foreground slots, and F-key map together).
   - [ ] Add scrollback buffers; each vt currently keeps only one screen.
+  - [ ] **Retry VGA text hardware scroll (CRTC start address)** — attempted in `796d01b`/`7e710b5` and reverted: every scroll turned the screen pure black while the system kept running (F2→F1 restored it). Boot log scrolled fine, then the display died; CRTC trace showed `start=720 sr=9` while VRAM still held the expected rows 9–33 of content, so the window should have been visible. Likely cause: QEMU applies `params.start_addr * 4` as the byte offset into video RAM (`hw/display/vga.c`), i.e. the start-address unit is probably not the character-cell index we wrote — needs verification against real VGA docs and a unit fix (or per-scanline start address). Reverted to software memmove scroll; games cursor hide/show kept.
   - [ ] Split the COM3 mirror into per-vt streams and make VBE backing-store allocation failure non-fatal.
   - Entry points: [vt.c](./src/drivers/vt.c), [15-virtual-terminals.md](./docs/en/15-virtual-terminals.md).
 

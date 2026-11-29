@@ -59,13 +59,6 @@ uint16_t vga_rows(void);
  * toggles CRTC reg 0x0A bit5; VBE mode stops/starts cursor drawing. */
 void vga_set_cursor_visible(int visible);
 
-/* Text-mode hardware scroll support for vt.c terminal switches:
- * visible_offset returns the cell offset of the window top inside
- * the video-RAM ring; reset_scroll zeroes a vt's scroll state and
- * re-points the CRTC start address when it is the visible vt. */
-uint16_t vga_text_visible_offset(int vt);
-void vga_text_reset_scroll(int vt);
-
 /* Called by vt.c after a terminal switch (text mode only): resync the
  * hardware cursor registers with the newly visible terminal. */
 void vga_console_switched(void);
