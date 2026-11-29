@@ -78,7 +78,7 @@ class StorageAndShellContractTests(unittest.TestCase):
         self.assertIn("-boot order=d", run_target)
         self.assertIn('-drive file="$(DISK)",format=raw,if=ide', run_target)
         self.assertNotIn("disk-shell", makefile)
-        disk_target = makefile.split("\ndisk: shell3 $(KERNEL_RAW)\n", 1)[1].split("\n\n", 1)[0]
+        disk_target = makefile.split("\ndisk: shell3 examples $(KERNEL_RAW)\n", 1)[1].split("\n\n", 1)[0]
         self.assertIn('truncate -s $(DISK_SIZE) "$(DISK)"', disk_target)
         self.assertIn('mkfs.fat -F 32 -n MYOS "$(DISK)"', disk_target)
         self.assertIn("add_disk_layout", disk_target)

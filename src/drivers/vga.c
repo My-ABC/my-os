@@ -8,6 +8,15 @@
 #define VGA_WIDTH 80
 #define VGA_HEIGHT 25
 
+/* Hardware-scroll ring: the 32 KiB VGA text window holds 16384
+ * cells; we use 200 rows (16000 cells) so the CRTC start address can
+ * slide a 25-row window without moving cell data. Only the visible
+ * vt uses the ring — inactive vts keep their private 25-row buffer
+ * and software scroll. */
+#define VT_RING_ROWS       200U
+#define VT_RING_CELLS      (VT_RING_ROWS * VGA_WIDTH)
+#define VT_RING_MAX_SCROLL (VT_RING_ROWS - VGA_HEIGHT)
+
 #define VGA_MEMORY ((volatile uint16_t*)0xB8000)
 
 /* Per-terminal console state. The active vt renders straight into the
@@ -17,6 +26,7 @@
 struct vga_ctx {
     uint16_t cursor_row;
     uint16_t cursor_col;
+    uint16_t scroll_row;   /* ring row shown at screen top (active vt) */
     uint8_t current_color;
     uint8_t cursor_enabled;
 };
@@ -50,9 +60,12 @@ static inline uint8_t vga_color(enum vga_color fg, enum vga_color bg) {
     return (uint8_t)(fg | (bg << 4));
 }
 
-/* 内部函数：更新硬件光标 (仅当该 ctx 属于当前可见终端时写寄存器) */
+/* 内部函数：更新硬件光标 (仅当该 ctx 属于当前可见终端时写寄存器)。
+ * 光标的绝对地址 = (scroll_row + cursor_row) * 80 + col；非活动
+ * vt 的 scroll_row 恒为 0，公式退化为普通行地址。 */
 static void vga_update_cursor(struct vga_ctx *ctx) {
-    uint16_t pos = ctx->cursor_row * VGA_WIDTH + ctx->cursor_col;
+    uint16_t pos = (uint16_t)((ctx->scroll_row + ctx->cursor_row) *
+                              VGA_WIDTH + ctx->cursor_col);
 
     // 写入光标位置到 VGA 寄存器
     // 0x3D4 是索引寄存器，0x3D5 是数据寄存器
@@ -62,9 +75,50 @@ static void vga_update_cursor(struct vga_ctx *ctx) {
     outb(0x3D5, (uint8_t)((pos >> 8) & 0xFF));
 }
 
-/* 内部函数：滚动屏幕 */
-static void vga_scroll(struct vga_ctx *ctx) {
+/* 内部函数：把 CRTC 起始地址指到环形缓冲的 scroll_row 处，使
+ * 25 行可见窗口滑过视频内存而不搬运数据。
+ * 注意字节序：CRTC 0x0C = start address HIGH，0x0D = LOW
+ * （QEMU: params.start_addr = cr[0x0D] | cr[0x0C]<<8，单位=字符
+ * 单元格；上次实现把高低字节写反，start=720 实际变成 0xD002，
+ * 窗口飞出显存→黑屏）。 */
+static void vga_apply_start(struct vga_ctx *ctx) {
+    uint16_t start = (uint16_t)(ctx->scroll_row * VGA_WIDTH);
+    outb(0x3D4, 0x0C);
+    outb(0x3D5, (uint8_t)((start >> 8) & 0xFF));
+    outb(0x3D4, 0x0D);
+    outb(0x3D5, (uint8_t)(start & 0xFF));
+}
+
+/* 内部函数：滚动屏幕。可见 vt 走 CRTC 硬件滚动（起始地址 +1 行，
+ * 只在环形缓冲底部回绕时搬一次可见区）；后台 vt 的目标是私有
+ * 25 行缓冲，仍用原来的软件滚动。 */
+static void vga_scroll(struct vga_ctx *ctx, int vt) {
     volatile uint16_t *target = vga_target;
+    if (vt == vt_active_index()) {
+        if (ctx->scroll_row == VT_RING_MAX_SCROLL) {
+            /* 环形缓冲到底：先把可见 25 行搬回顶部，再正常
+             * scroll_row++，否则窗口会越出 200 行环。 */
+            uint16_t *dst = (uint16_t *)target;
+            uint16_t *src = dst + ctx->scroll_row * VGA_WIDTH;
+            for (uint32_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; ++i) {
+                dst[i] = src[i];
+            }
+            ctx->scroll_row = 0;
+        }
+        ctx->scroll_row++;
+        ctx->cursor_row = VGA_HEIGHT - 1;
+        ctx->cursor_col = 0;
+        /* 新露出的底行是写入前沿，必须清空——否则会显示视频内存
+         * 里的陈旧内容（上次会话/回绕前留下的数据）。 */
+        uint16_t blank = vga_entry(' ', ctx->current_color);
+        uint16_t *frontier = (uint16_t *)target +
+            (ctx->scroll_row + VGA_HEIGHT - 1) * VGA_WIDTH;
+        for (uint16_t col = 0; col < VGA_WIDTH; ++col) {
+            frontier[col] = blank;
+        }
+        vga_apply_start(ctx);
+        return;
+    }
     // 将第 1 行到第 24 行上移
     for (uint16_t row = 1; row < VGA_HEIGHT; row++) {
         for (uint16_t col = 0; col < VGA_WIDTH; col++) {
@@ -111,6 +165,7 @@ void vga_init(void) {
         vga_ctxs[i].current_color = vga_color(VGA_COLOR_WHITE, VGA_COLOR_BLACK);
         vga_ctxs[i].cursor_row = 0;
         vga_ctxs[i].cursor_col = 0;
+        vga_ctxs[i].scroll_row = 0;
         vga_ctxs[i].cursor_enabled = 1;
     }
     outb(0x3D4, 0x0A);
@@ -128,8 +183,18 @@ void vga_clear(void) {
         vbe_clear();
         return;
     }
-    for (uint16_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++) {
-        vga_target[i] = vga_entry(' ', ctx->current_color);
+    if (vt == vt_active_index()) {
+        /* 活动 vt：清空整个 200 行环形缓冲并把 CRTC 窗口归零，
+         * 避免陈旧行在后续滚动中重新进入视野。 */
+        for (uint32_t i = 0; i < VT_RING_CELLS; ++i) {
+            vga_target[i] = vga_entry(' ', ctx->current_color);
+        }
+        ctx->scroll_row = 0;
+        vga_apply_start(ctx);
+    } else {
+        for (uint16_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++) {
+            vga_target[i] = vga_entry(' ', ctx->current_color);
+        }
     }
     ctx->cursor_row = 0;
     ctx->cursor_col = 0;
@@ -174,12 +239,14 @@ void vga_putchar(char c) {
         // 退格
         if (ctx->cursor_col > 0) {
             ctx->cursor_col--;
-            uint16_t index = ctx->cursor_row * VGA_WIDTH + ctx->cursor_col;
+            uint16_t index = (uint16_t)((ctx->scroll_row + ctx->cursor_row) *
+                                        VGA_WIDTH + ctx->cursor_col);
             vga_target[index] = vga_entry(' ', ctx->current_color);
         }
     } else {
         // 普通字符
-        uint16_t index = ctx->cursor_row * VGA_WIDTH + ctx->cursor_col;
+        uint16_t index = (uint16_t)((ctx->scroll_row + ctx->cursor_row) *
+                                    VGA_WIDTH + ctx->cursor_col);
         vga_target[index] = vga_entry((unsigned char)c, ctx->current_color);
         ctx->cursor_col++;
     }
@@ -192,7 +259,7 @@ void vga_putchar(char c) {
 
     // 检查是否需要滚动
     if (ctx->cursor_row >= VGA_HEIGHT) {
-        vga_scroll(ctx);
+        vga_scroll(ctx, vt);
     }
 
     // 更新硬件光标 (仅可见终端)
@@ -345,6 +412,22 @@ void vga_set_cursor_visible(int visible) {
     ctx->cursor_enabled = visible ? 1 : 0;
     if (vt == vt_active_index()) {
         vga_apply_cursor_shape(ctx);
+    }
+}
+
+/* 供 vt.c 在文本模式终端切换时使用：返回 vt 当前可见窗口顶部
+ * 在视频内存环形缓冲中的偏移（单元格数），以及把某 vt 的滚动
+ * 状态归零（切换进入时调用，配合整屏 25 行拷贝使用）。 */
+uint16_t vga_text_visible_offset(int vt) {
+    if (vt < 0 || vt >= VT_COUNT) vt = VT_FALLBACK;
+    return (uint16_t)(vga_ctxs[vt].scroll_row * VGA_WIDTH);
+}
+
+void vga_text_reset_scroll(int vt) {
+    if (vt < 0 || vt >= VT_COUNT) vt = VT_FALLBACK;
+    vga_ctxs[vt].scroll_row = 0;
+    if (vt == vt_active_index() && !vbe_available()) {
+        vga_apply_start(&vga_ctxs[vt]);
     }
 }
 

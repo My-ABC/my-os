@@ -154,7 +154,13 @@ output only (diagnostics plus kernel-shell commands).
 - `VT_COUNT` is fixed at 2; adding terminals means extending the vt
   array, per-vt foreground slots, and the F-key map together.
 - COM3 is a global mirror, not a per-terminal serial stream.
-- Each vt keeps exactly one screen of state — no scrollback buffer.
+- Each vt keeps one screen of visible state — no scrollback buffer.
+  Exception: in VGA text mode the *visible* vt renders into a 200-row
+  ring inside video RAM and scrolls by moving the CRTC start address
+  (hardware scroll); the window recenters only when the ring fills.
+  Inactive vts still keep a single 25-row cell buffer, and a vt
+  switch snapshots just the visible rows, so scrollback does not
+  survive a terminal switch.
 - The kernel shell exists only on vt 0.
 - The vt0 → ring0 fallback is one-way: once vt 0 latches `spawn_failed`
   and the supervisor enters `start_shell`, nothing ever clears the flag,
