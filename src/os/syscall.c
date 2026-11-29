@@ -66,9 +66,9 @@ static int sys_keyboard_wait_yield(struct irq_frame *frame) {
      * succeeded: the resumed frame re-executes the syscall with the
      * register state saved in the frame. The syscall stub writes the
      * handler's return value into the frame's eax slot before the
-     * diversion, so callers must return the original class (`klass`)
-     * on this path — that is what makes the restarted int 0x80
-     * dispatch the same syscall again. */
+     * diversion, so callers must return the packed (class<<8)|op
+     * restart word on this path — that is what makes the restarted
+     * int 0x80 dispatch the same syscall again. */
     frame->eip -= 2;
     syscall_switch_frame = (uint32_t)kframe;
     return 1;
@@ -83,7 +83,8 @@ static int sys_keyboard_wait_yield(struct irq_frame *frame) {
 /* gets() variant that stops when a signal is delivered, fatal, or the
  * CPU is yielded to another process. Returns 0 on a completed line,
  * 1 on a signal abort, 2 when the wait was yielded (the syscall is
- * restarted on resume, so callers must return `klass` to the stub). */
+ * restarted on resume, so callers must return the packed
+ * (class<<8)|op restart word to the stub). */
 static int sys_gets(char *buf, int size, struct irq_frame *frame) {
     int i = 0;
     int vt = (int)ring3_current_vt();
@@ -536,8 +537,14 @@ static int sysfs_fwrite(struct sysfs_fd *fd, uint32_t buf, uint32_t size) {
 uint32_t syscall_handler(struct irq_frame *frame) {
     syscall_exit_frame = 0U;
     syscall_switch_frame = 0U;
-    uint32_t klass = frame->eax;
-    uint32_t op = frame->ebx;
+    /* class/op are packed into eax: ah = class, al = op. ebx is no
+     * longer part of the ABI. */
+    uint32_t klass = (frame->eax >> 8) & 0xFFU;
+    uint32_t op = frame->eax & 0xFFU;
+    /* Value the yield-restart paths return: it lands in the frame's
+     * eax slot, so the restarted int 0x80 re-decodes the same
+     * class/op from ah/al. */
+    uint32_t restart = (klass << 8) | op;
     uint32_t a1 = frame->ecx;
     uint32_t a2 = frame->edx;
     uint32_t a3 = frame->esi;
@@ -580,10 +587,11 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                     if (gets_rc == 2) {
                         /* Yielded: the frame's eip was rewound and the
                          * stub diverts to the kernel context. Returning
-                         * `klass` lands SYS_IO in the saved eax slot so
-                         * the restarted int 0x80 re-dispatches IO_READ
-                         * with the original arguments. */
-                        return klass;
+                         * `restart` lands (SYS_IO<<8)|IO_READ in the
+                         * saved eax slot so the restarted int 0x80
+                         * re-dispatches IO_READ with the original
+                         * arguments. */
+                        return restart;
                     }
                     if (gets_rc != 0) {
                         return (uint32_t)-1;
@@ -607,9 +615,9 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                         if (sys_signal_check(frame)) return 0;
                         /* Same yield-restart contract as IO_READ: the
                          * stub writes this return into the frame's eax
-                         * slot, so `klass` makes int 0x80 re-dispatch
+                         * slot, so `restart` makes int 0x80 re-dispatch
                          * IO_GETCHAR on resume. */
-                        if (sys_keyboard_wait_yield(frame)) return klass;
+                        if (sys_keyboard_wait_yield(frame)) return restart;
                         __asm__ volatile ("hlt" ::: "memory");
                     }
                 }
@@ -713,7 +721,7 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                         return 0;
                     }
                     syscall_switch_frame = (uint32_t)skframe;
-                    return klass;
+                    return restart;
                 }
                 default:
                     return (uint32_t)-1;
@@ -971,7 +979,8 @@ uint32_t sys_call(uint32_t klass, uint32_t op,
     __asm__ volatile (
         "int $0x80"
         : "=a"(res)
-        : "a"(klass), "b"(op), "c"(arg1), "d"(arg2), "S"(arg3)
+        : "a"(((klass & 0xFFU) << 8) | (op & 0xFFU)),
+          "c"(arg1), "d"(arg2), "S"(arg3)
         : "memory"
     );
 

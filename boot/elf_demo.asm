@@ -34,31 +34,26 @@ elf_demo_start:
     times 0x100 - ($ - elf_demo_start) db 0
 elf_demo_code:
     ; Install the SIGINT handler first, so "Hello" also means "armed".
-    mov eax, 7         ; SYS_SIG
-    mov ebx, 2         ; SIG_SIGNAL
+    mov eax, (7 << 8) | 2  ; SYS_SIG/SIG_SIGNAL
     mov ecx, 2         ; SIGINT
     mov edx, bye_handler - elf_demo_code + 0x00500000
     int 0x80
 
-    mov eax, 1         ; SYS_IO
-    mov ebx, 1         ; IO_WRITE
+    mov eax, (1 << 8) | 1  ; SYS_IO/IO_WRITE
     mov ecx, hello_msg - elf_demo_code + 0x00500000
     int 0x80
 
     ; Wait for SIGINT; the handler prints "Bye" and exits.
 .wait:
-    mov eax, 5         ; SYS_PROCESS
-    mov ebx, 3         ; PROC_YIELD
+    mov eax, (5 << 8) | 3  ; SYS_PROCESS/PROC_YIELD
     int 0x80
     jmp .wait
 
 bye_handler:
-    mov eax, 1         ; SYS_IO
-    mov ebx, 1         ; IO_WRITE
+    mov eax, (1 << 8) | 1  ; SYS_IO/IO_WRITE
     mov ecx, bye_msg - elf_demo_code + 0x00500000
     int 0x80
-    mov eax, 5         ; SYS_PROCESS
-    mov ebx, 2         ; PROC_EXIT
+    mov eax, (5 << 8) | 2  ; SYS_PROCESS/PROC_EXIT
     xor ecx, ecx
     int 0x80
 .halt:

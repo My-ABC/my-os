@@ -50,18 +50,15 @@ sleep_start:
 
     times 0x100 - ($ - sleep_start) db 0
 sleep_code:
-    mov eax, SYS_TIME
-    mov ebx, TIME_SLEEP
+    mov eax, (SYS_TIME << 8) | TIME_SLEEP
     mov ecx, 500000        ; 500 ms
     int 0x80
 
     mov ecx, ok_msg + VBASE
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     int 0x80
 
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_EXIT
+    mov eax, (SYS_PROCESS << 8) | PROC_EXIT
     int 0x80
 .halt:
     jmp .halt

@@ -60,22 +60,19 @@ fs_demo_start:
     times 0x100 - ($ - fs_demo_start) db 0
 fs_demo_code:
     ; IO_WRITE "FSDEMO-START"
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, start_msg + VBASE
     int 0x80
 
     ; TIME_SLEEP(100000) ~= 100 ms via the calibrated TSC
-    mov eax, SYS_TIME
-    mov ebx, TIME_SLEEP
+    mov eax, (SYS_TIME << 8) | TIME_SLEEP
     mov ecx, 100000
     int 0x80
     test eax, eax
     jnz .fail
 
     ; fd = FS_OPEN("/fsdemo.txt", O_RDWR)
-    mov eax, SYS_FS
-    mov ebx, FS_OPEN
+    mov eax, (SYS_FS << 8) | FS_OPEN
     mov ecx, path_str + VBASE
     mov edx, SYSFS_O_RDWR
     int 0x80
@@ -86,8 +83,7 @@ fs_demo_code:
     mov ebp, eax
 
     ; FS_WRITE(fd, msg, msg_len)
-    mov eax, SYS_FS
-    mov ebx, FS_WRITE
+    mov eax, (SYS_FS << 8) | FS_WRITE
     mov ecx, ebp
     mov edx, file_msg + VBASE
     mov esi, FILE_MSG_LEN
@@ -96,24 +92,21 @@ fs_demo_code:
     jne .fail
 
     ; FS_STAT("/fsdemo.txt") must equal msg_len
-    mov eax, SYS_FS
-    mov ebx, FS_STAT
+    mov eax, (SYS_FS << 8) | FS_STAT
     mov ecx, path_str + VBASE
     int 0x80
     cmp eax, FILE_MSG_LEN
     jne .fail
 
     ; FS_CLOSE(fd)
-    mov eax, SYS_FS
-    mov ebx, FS_CLOSE
+    mov eax, (SYS_FS << 8) | FS_CLOSE
     mov ecx, ebp
     int 0x80
     cmp eax, 0
     jne .fail
 
     ; fd2 = FS_OPEN(path, O_RDONLY)
-    mov eax, SYS_FS
-    mov ebx, FS_OPEN
+    mov eax, (SYS_FS << 8) | FS_OPEN
     mov ecx, path_str + VBASE
     mov edx, SYSFS_O_RDONLY
     int 0x80
@@ -124,8 +117,7 @@ fs_demo_code:
     mov ebp, eax
 
     ; n = FS_READ(fd2, read_buf, 64)
-    mov eax, SYS_FS
-    mov ebx, FS_READ
+    mov eax, (SYS_FS << 8) | FS_READ
     mov ecx, ebp
     mov edx, read_buf + VBASE
     mov esi, 64
@@ -135,48 +127,40 @@ fs_demo_code:
     mov byte [read_buf + VBASE + eax], 0
 
     ; print the read-back content
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, read_buf + VBASE
     int 0x80
 
     ; FS_GETCWD(cwd_buf, 32)
-    mov eax, SYS_FS
-    mov ebx, FS_GETCWD
+    mov eax, (SYS_FS << 8) | FS_GETCWD
     mov ecx, cwd_buf + VBASE
     mov edx, 32
     int 0x80
     test eax, eax
     js .fail
     mov byte [cwd_buf + VBASE + eax], 0
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, cwd_msg + VBASE
     int 0x80
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, cwd_buf + VBASE
     int 0x80
 
     ; IO_WRITE "FSDEMO-DONE"
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, done_msg + VBASE
     int 0x80
 
     ; PROC_EXIT
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_EXIT
+    mov eax, (SYS_PROCESS << 8) | PROC_EXIT
     xor ecx, ecx
     int 0x80
 
 .fail:
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, fail_msg + VBASE
     int 0x80
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_EXIT
+    mov eax, (SYS_PROCESS << 8) | PROC_EXIT
     xor ecx, ecx
     int 0x80
 .halt:

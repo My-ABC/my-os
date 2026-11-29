@@ -6,7 +6,7 @@
  * argc/argv/envp frame, calls main, then exits through
  * SYS_PROCESS/PROC_EXIT so the kernel can reap the process.
  *
- * ABI: eax = class, ebx = sub-op, ecx/edx/esi = args, int 0x80. */
+ * ABI: eax = (class << 8) | op, ecx/edx/esi = args, int 0x80. */
 
     .intel_syntax noprefix
     .text
@@ -23,8 +23,7 @@ _start:
     add esp, 16
 
     mov ecx, eax                        /* exit status */
-    mov eax, 5                          /* SYS_PROCESS */
-    mov ebx, 2                          /* PROC_EXIT */
+    mov eax, (5 << 8) | 2                /* SYS_PROCESS/PROC_EXIT */
     int 0x80
 .hang:
     jmp .hang

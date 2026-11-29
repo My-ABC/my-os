@@ -50,28 +50,23 @@ iowait_code:
     ; use the stack: esp points into the user stack already.
     mov ecx, esp
     sub ecx, 128           ; scratch buffer below the stack pointer
-    mov eax, SYS_IO
-    mov ebx, IO_READ
+    mov eax, (SYS_IO << 8) | IO_READ
     mov edx, 64
     int 0x80               ; blocks until Enter; may yield mid-line
     test eax, eax
     js .fail
 
     mov ecx, ok_msg + VBASE
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     int 0x80
 
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_EXIT
+    mov eax, (SYS_PROCESS << 8) | PROC_EXIT
     int 0x80
 .fail:
     mov ecx, fail_msg + VBASE
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     int 0x80
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_EXIT
+    mov eax, (SYS_PROCESS << 8) | PROC_EXIT
     int 0x80
 .halt:
     jmp .halt

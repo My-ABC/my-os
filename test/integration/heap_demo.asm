@@ -60,15 +60,13 @@ heap_start:
     times 0x100 - ($ - heap_start) db 0
 heap_code:
     ; edi = magic derived from pid so each process verifies its own data
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_GETPID
+    mov eax, (SYS_PROCESS << 8) | PROC_GETPID
     int 0x80
     mov edi, eax
     or  edi, 0x5A5A0000
 
     ; ebp = small block (will be freed onto the free list)
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_MALLOC
+    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
     mov ecx, 64
     int 0x80
     test eax, eax
@@ -76,8 +74,7 @@ heap_code:
     mov ebp, eax
 
     ; esi = big block holding the magic
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_MALLOC
+    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
     mov ecx, 8000
     int 0x80
     test eax, eax
@@ -88,22 +85,19 @@ heap_code:
 
     ; free the small block, then yield so the peer publishes its own
     ; freed block before we allocate again
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_FREE
+    mov eax, (SYS_MEMORY << 8) | MEMORY_FREE
     mov ecx, ebp
     int 0x80
 
     mov ecx, 400
 .yield_loop:
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_YIELD
+    mov eax, (SYS_PROCESS << 8) | PROC_YIELD
     int 0x80
     loop .yield_loop
 
     ; allocate again: must not reuse or trip over the peer's freed
     ; block headers (per-mm free lists make this a fresh allocation)
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_MALLOC
+    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
     mov ecx, 8000
     int 0x80
     test eax, eax
@@ -121,12 +115,10 @@ heap_code:
 .fail:
     mov ecx, fail_msg + VBASE
 .print:
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     int 0x80
 
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_EXIT
+    mov eax, (SYS_PROCESS << 8) | PROC_EXIT
     int 0x80
 .halt:
     jmp .halt

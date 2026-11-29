@@ -46,8 +46,7 @@ bufcheck_start:
     times 0x100 - ($ - bufcheck_start) db 0
 bufcheck_code:
     ; IO_WRITE(0x00100000): borrowed supervisor page, no PAE_USER -> -1
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, 0x00100000
     int 0x80
     cmp eax, -1
@@ -57,13 +56,11 @@ bufcheck_code:
 .bad_write_ok:
     mov ecx, badw_rej + VBASE
 .print:
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     int 0x80
 
     ; IO_READ(0x00100000, 16): same range, write direction -> -1
-    mov eax, SYS_IO
-    mov ebx, IO_READ
+    mov eax, (SYS_IO << 8) | IO_READ
     mov ecx, 0x00100000
     mov edx, 16
     int 0x80
@@ -74,13 +71,11 @@ bufcheck_code:
 .bad_read_ok:
     mov ecx, badr_rej + VBASE
 .print2:
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     int 0x80
 
     ; IO_WRITE(ok_msg): legal read-only user page -> 0, prints itself
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, ok_msg + VBASE
     int 0x80
     test eax, eax
@@ -88,8 +83,7 @@ bufcheck_code:
 
     ; IO_READ(buf on user stack, 64): legal writable user page ->
     ; blocks for a line, returns its length (>= 0)
-    mov eax, SYS_IO
-    mov ebx, IO_READ
+    mov eax, (SYS_IO << 8) | IO_READ
     mov ecx, esp
     sub ecx, 0x800
     mov edx, 64
@@ -104,8 +98,7 @@ bufcheck_code:
 .good_read_fail:
     mov ecx, goodr_fail + VBASE
 .print3:
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     int 0x80
 
 .halt:

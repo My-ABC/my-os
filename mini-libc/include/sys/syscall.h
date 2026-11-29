@@ -2,8 +2,8 @@
 #ifndef _MINI_LIBC_SYSCALL_H
 #define _MINI_LIBC_SYSCALL_H
 
-/* MyOS syscall ABI: eax = class, ebx = sub-operation,
- * ecx/edx/esi = args, int 0x80, return value in eax. */
+/* MyOS syscall ABI: eax = (class << 8) | op  (ah = class, al = op),
+ * ecx/edx/esi = args, int 0x80, return value in eax. ebx is unused. */
 
 /* syscall classes */
 #define SYS_IO       1
