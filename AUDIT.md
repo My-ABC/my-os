@@ -542,7 +542,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P1
 
-#### R6-N1 GDT 中 TSS 描述符 16 字节布局被当成 8 字节使用：DF 任务门必然 #GP→三重故障复位，普通 TSS 高半描述符被 DF 描述符污染 ⬜
+#### R6-N1 GDT 中 TSS 描述符 16 字节布局被当成 8 字节使用：DF 任务门必然 #GP→三重故障复位，普通 TSS 高半描述符被 DF 描述符污染 ✅已修
 
 `src/arch/x86/gdt.c:6,33` `static struct gdt_entry gdt[7]` 只有 7 项、`gdt_ptr.limit = 7*8-1 = 55`；`gdt_set_entry` 每次只写一个 8 字节 `gdt_entry`。但 **TSS/任务门描述符在 32 位保护模式下固定占 16 字节（两个连续 GDT 槽）**——这是本轮新发现的硬件层错误，比此前 P3-14"DF TSS 与普通 TSS 不重叠"的结论更严重：
 
@@ -552,6 +552,8 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 即：为捕获双重故障而设的整套 DF TSS/task gate 机制（`double_fault_tss`、独立栈、`tss_update_cr3`）目前是**完全失效的死代码路径**——真正的 #DF（内核栈溢出、严重损坏）表现为机器无提示重启而非可诊断的 halt。
 
 建议：`gdt` 扩为 9 项（或按需），普通 TSS 占 index5+6（高半 qword 显式清零）、DF TSS 移到 index7+8 并把 `GDT_DF_TSS_SELECTOR` 改为 0x38，`gdt_ptr.limit` 相应改 71；`gdt_set_entry` 或新增 `gdt_set_tss` 显式写两个 qword（低半 descriptor + 高半全零），并在 `tss_init` 后 `str` 验证 DF 选择子可读。
+
+**修复（已落地）**：按建议实施——`gdt` 扩为 `GDT_ENTRY_COUNT=9`（`gdt.h`），`gdt_ptr.limit` 改为 `9*8-1=0x47`（QEMU 串口实测 `gdt_limit = 0x00000047` ✓）；普通 TSS 仍占 index5-6（选择子 0x28 不变），`tss_init` 在 `gdt_set_entry(5,…)` 后显式 `gdt_set_entry(6,0,0,0,0)` 清零高半 qword；DF TSS 移至 index7-8，`GDT_DF_TSS_SELECTOR` 0x30→0x38（`idt.c:72` 任务门随之指向正确描述符），`gdt_set_entry(8,0,0,0,0)` 清高半。`ltr 0x28`/`str` 验证 TR=0x28 正常。DF 选择子无法用 `str` 验证（它不是 TR），但其描述符现位于 GDT limit 内且 16 字节布局完整。`test_architecture_contracts.py` 的选择子断言同步更新 0x30→0x38。`make test` 47/47、`make test-qemu` ALL PASS。
 
 ### P2
 

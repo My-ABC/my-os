@@ -24,7 +24,10 @@ struct gdt_ptr {
 #define GDT_CODE_SELECTOR  0x08
 #define GDT_DATA_SELECTOR  0x10
 #define GDT_TSS_SELECTOR   0x28
-#define GDT_DF_TSS_SELECTOR 0x30
+/* DF TSS selector: a 32-bit TSS descriptor occupies TWO GDT slots, so the
+ * normal TSS lives at index 5-6 (0x28) and the DF TSS at index 7-8 (0x38). */
+#define GDT_DF_TSS_SELECTOR 0x38
+#define GDT_ENTRY_COUNT     9
 
 // 访问权限字节定义
 #define GDT_ACCESS_PRESENT        0x80  // P 位：段存在

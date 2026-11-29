@@ -11,7 +11,7 @@ class ArchitectureContractTests(unittest.TestCase):
             self.assertIn(fragment, body)
         header = source("include/arch/x86/gdt.h")
         self.assertIn("#define GDT_TSS_SELECTOR   0x28", header)
-        self.assertIn("#define GDT_DF_TSS_SELECTOR 0x30", header)
+        self.assertIn("#define GDT_DF_TSS_SELECTOR 0x38", header)
 
     def test_idt_task_gate_encoding(self):
         body = function_body(source("src/arch/x86/idt.c"), "idt_set_task_gate")

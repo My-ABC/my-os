@@ -34,9 +34,12 @@ void tss_init(void) {
     serial_print("\n");
 
     // 3. 在GDT中设置TSS描述符（索引5，选择子 0x28）
+    // 32 位 TSS 描述符固定占 16 字节 = gdt[5]+gdt[6]；高半 qword
+    // （base[63:32]/reserved）必须显式清零，否则会被后写的条目污染。
     uint32_t base = (uint32_t)&tss;
     uint32_t limit = sizeof(tss) - 1;
     gdt_set_entry(5, base, limit, 0x89, 0x00);
+    gdt_set_entry(6, 0, 0, 0, 0);
     serial_print("[TSS] GDT entry set for TSS.\n");
 
     memset(&double_fault_tss, 0, sizeof(double_fault_tss));
@@ -52,8 +55,12 @@ void tss_init(void) {
     double_fault_tss.gs = 0x10;
     double_fault_tss.io_map_base = sizeof(double_fault_tss);
 
-    gdt_set_entry(6, (uint32_t)&double_fault_tss,
+    /* DF TSS 描述符同样占 16 字节，放在 index7+8（选择子 0x38）；
+     * gdt[8] 高半 qword 清零。此前误放 index6 会与普通 TSS 高半重叠，
+     * 且 gdt[7] 越界 + GDT limit 不含 -> #DF 时 #GP -> 三重故障复位。 */
+    gdt_set_entry(7, (uint32_t)&double_fault_tss,
                   sizeof(double_fault_tss) - 1, 0x89, 0x00);
+    gdt_set_entry(8, 0, 0, 0, 0);
     serial_print("[TSS] Double-fault task TSS configured.\n");
 
     // 4. 执行 ltr 指令加载 TSS 到 TR 寄存器

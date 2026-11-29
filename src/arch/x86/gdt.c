@@ -1,8 +1,9 @@
 #include "gdt.h"
 #include "serial.h"
 
-// GDT 数组：空描述符、内核/用户段、普通 TSS、双重错误 TSS
-static struct gdt_entry gdt[7];
+// GDT 数组：空描述符、内核/用户段、普通 TSS（index5-6）、双重错误 TSS（index7-8）
+// TSS 描述符固定占 16 字节（两个连续槽位），故数组需 9 项。
+static struct gdt_entry gdt[GDT_ENTRY_COUNT];
 static struct gdt_ptr gdt_ptr;
 
 // 设置 GDT 条目
@@ -30,7 +31,7 @@ void gdt_init(void) {
     serial_print("[GDT] Initializing GDT\n");
 
     // 设置 GDT 指针
-    gdt_ptr.limit = (sizeof(struct gdt_entry) * 7) - 1;
+    gdt_ptr.limit = (sizeof(struct gdt_entry) * GDT_ENTRY_COUNT) - 1;
     gdt_ptr.base  = (uint32_t)&gdt;
 
     serial_print("[GDT] gdt_limit = ");
@@ -69,7 +70,7 @@ void gdt_init(void) {
     serial_print("[GDT] GDT entries set up\n");
 
     serial_print("[GDT] GDT table contents:\n");
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < GDT_ENTRY_COUNT; i++) {
         serial_print("  entry ");
         serial_print_dec(i);
         serial_print(": ");
