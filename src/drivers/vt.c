@@ -238,11 +238,17 @@ static void vt_do_switch(int target) {
         vt_irq_restore(flags);
     } else {
         flags = vt_irq_save();
-        memcpy(vts[old].text_cells, (const void *)VT_VGA_MEMORY,
+        /* The outgoing vt's screen may sit anywhere inside the
+         * video-RAM scroll ring; save only the visible 25 rows.
+         * The incoming vt always restarts at ring offset 0. */
+        uint16_t vis_off = vga_text_visible_offset(old);
+        memcpy(vts[old].text_cells,
+               (const void *)(VT_VGA_MEMORY + vis_off),
                VT_VGA_CELLS * sizeof(uint16_t));
         memcpy((void *)VT_VGA_MEMORY, vts[target].text_cells,
                VT_VGA_CELLS * sizeof(uint16_t));
         vt_active = target;
+        vga_text_reset_scroll(target);
         vga_console_switched();
         vt_irq_restore(flags);
     }
