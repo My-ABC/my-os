@@ -147,6 +147,14 @@ int vt_spawn_shell(int vt) {
     if (vt < 0 || vt >= VT_COUNT || vt_spawner == 0) return -1;
     if (vts[vt].spawn_failed) return -1;
 
+    /* A dead shell leaves its children orphaned on this vt: they keep
+     * rendering and burning CPU on a session that no longer exists,
+     * which makes the respawned shell look frozen (FB-3). Reap the
+     * whole vt before bringing the new shell up. Runs on every spawn
+     * attempt — boot spawns and retries are unaffected (no live procs
+     * / already dead). */
+    ring3_kill_vt((uint32_t)vt);
+
     /* The whole spawn (disk read + ELF load + pid tracking) runs with
      * IRQs off: IRQ0 preemption would park this kernel context in
      * kernel_frame limbo, and it only resumes when the scheduler

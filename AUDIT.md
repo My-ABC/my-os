@@ -622,17 +622,15 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P1
 
-#### FB-3 在 vt0 `kill` 掉 vt1 的 shell3 后 vt1 不再自动重启，系统卡死 ⬜
+#### FB-3 在 vt0 `kill` 掉 vt1 的 shell3 后 vt1 不再自动重启，系统卡死 ✅已修
 
 **现象**：vt0 的 shell3 执行 `kill <vt1 shell3 pid>`（`ps` 可见全局 pid）后，vt1 的 shell3 死亡但**没有被 `vt_ensure_shells` 重拉**，vt1 不可用；用户描述为"直接卡死，没法属于"。
 
-**代码路径核对**：`cmd_kill`→`kill(pid,SIGKILL)`→`SYS_SIG/SIG_KILL`→`ring3_signal_send` 只置 `sig_pending`；非当前进程的实际 DEAD 标记由 IRQ0 的 `ring3_signal_scan`（`ring3.c:741-777`）完成。此后 `shell3_supervisor` 空闲循环每轮 `vt_service()`→`vt_ensure_shells()`（`vt.c:210-218`）检测 `vt_shell_alive(i)` 为假即 `vt_spawn_shell(i)`——**设计上应自动重启**。可疑点：
+**复现结论**：重拉机制本身无缺陷——VBE/文本模式下 `kill` vt1 shell 均能正常 respawn（`[VT] spawning shell on vt 1`→新 pid→F2 可用）。真实根因是**孤儿进程**：vt1 shell 若曾 `run` 过程序（如 snake），kill shell 后子进程成为孤儿继续在 vt1 上渲染/烧 CPU（VBE 像素渲染极慢，TCG 下尤甚），新 shell 被饿死，vt1 表现为"卡死"。另有观感放大因素：VBE 逐像素渲染在 TCG 下极慢，重拉后 banner/回显需数秒至数十秒才出现。
 
-- 被杀进程若正阻塞在 gets/IO_GETCHAR 的 yield-park 状态，其 `kernel_frame`/`syscall_switch_frame` 链路在 DEAD 后是否被调度器正确跳过——`release_process_resources` 注释称会清 gets 记录，但 yield 停放的 kernel frame 泄漏与否未见显式处理；
-- `vt_spawn_shell` 重拉走 `elf_run_vt`，若进程槽/用户 mm 槽（`RING3_PROCESS_COUNT`=4、`-7/-8` 重试路径）在 kill-重拉循环中耗尽，会退化为 `VT_SPAWN_RETRY`→`vt_latch_spawn_failed`→vt1 永久禁用（F2 失效），与"卡死"观感吻合；
-- 若现场为 VBE 且 vt0 当时 scroll_row/屏幕状态异常（FB-4 同场景），卡死可能是 FB-4 的下游表现而非独立 bug。
+**修复**：`ring3.c` 新增 `ring3_kill_vt(vt)`——将该 vt 上所有存活非当前进程标记 DEAD 并释放资源；`vt_spawn_shell` 在拉起新 shell 前调用（`vt.c`），boot/重试路径幂等无影响。QEMU VBE 实测：vt1 `run snake.elf`→vt0 `kill 2`→pid4 respawn→vt1 `ps` 显示孤儿 pid3 已 DEAD、新 shell 正常响应。
 
-**建议**：先串口复现确认是"未重启"还是"重启失败 latch"（`[VT] spawn retries exhausted`/`spawn failed` 日志可区分）；若是资源泄漏，查 DEAD 进程的 kernel_frame/slot 回收路径。
+**遗留观感项**（非 bug）：VBE 逐像素 glyph/scroll 渲染在 TCG 下很慢，真实硬件可接受；如需进一步优化可考虑非活动 vt 跳过像素渲染或脏矩形更新。
 
 ### P2
 

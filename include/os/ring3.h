@@ -42,6 +42,10 @@ uint32_t ring3_process_list(uint32_t *pids, uint32_t *states, uint32_t capacity)
 int ring3_set_foreground(uint32_t pid);
 int ring3_set_background(uint32_t pid);
 int ring3_kill(uint32_t pid);
+/* Mark every live non-current process on `vt` DEAD and release its
+ * resources — used by the vt layer before respawning a dead shell so
+ * orphaned children cannot keep the terminal busy. */
+void ring3_kill_vt(uint32_t vt);
 int ring3_user_range_permitted(uint32_t addr);
 struct irq_frame *ring3_terminate_current(void);
 

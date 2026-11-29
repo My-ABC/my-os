@@ -548,6 +548,29 @@ struct irq_frame *ring3_terminate_current(void) {
     return frame;
 }
 
+/* Kill every live process bound to `vt` (used when a vt's shell dies
+ * and the terminal is about to be respawned: orphaned children would
+ * otherwise keep rendering/computing on a terminal whose session is
+ * gone, starving the new shell). The current process is never touched —
+ * a vt's own shell cannot be mid-syscall here anyway. */
+void ring3_kill_vt(uint32_t vt) {
+    uint32_t flags = irq_save();
+    for (uint32_t i = 0; i < RING3_PROCESS_COUNT; ++i) {
+        if ((int32_t)i == current_process) continue;
+        struct ring3_process *p = &processes[i];
+        if (p->vt != vt ||
+            (p->state != RING3_PROCESS_READY &&
+             p->state != RING3_PROCESS_RUNNING &&
+             p->state != RING3_PROCESS_SLEEPING)) {
+            continue;
+        }
+        p->state = RING3_PROCESS_DEAD;
+        ring3_foreground_release(p);
+        release_process_resources(p);
+    }
+    irq_restore(flags);
+}
+
 int ring3_kill(uint32_t pid) {
     uint32_t flags = irq_save();
     for (uint32_t i = 0; i < RING3_PROCESS_COUNT; ++i) {
