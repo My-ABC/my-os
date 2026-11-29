@@ -21,6 +21,11 @@ ORG 0x7C00
 ; ================= stage 1 =================
 
 start:
+    ; 归一化 CS=0x0000：BIOS 可能以 0x0000:0x7C00 或 0x07C0:0x0000
+    ; 进入 MBR。far jump 强制 CS=0、IP=ORG 绝对地址，之后所有
+    ; ORG 标签/IP 相对跳转都按统一基址工作。
+    jmp 0x0000:normalized
+normalized:
     cli
     cld
     xor ax, ax
@@ -215,7 +220,7 @@ putdec:                         ; eax -> 十进制（无前导零）
 ; ================= stage1 字符串 =================
 msg_s1_ok:   db "[s1] COM1 ok", 13, 10, 0
 msg_a20:     db "[s1] A20 on", 13, 10, 0
-msg_a20_bad: db "[s1] A20 still disabled", 13, 10, 0
+msg_a20_bad: db "[s1] A20 disabled", 13, 10, 0
 msg_drive:   db "[s1] boot drive DL=", 0
 msg_ld2:     db "[s1] CHS read LBA1-3 -> 0x7E00", 13, 10, 0
 msg_ld2_ok:  db "[s1] stage2 ok", 13, 10, 0
