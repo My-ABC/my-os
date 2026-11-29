@@ -249,6 +249,10 @@ static void vt_do_switch(int target) {
                VT_VGA_CELLS * sizeof(uint16_t));
         vt_active = target;
         vga_text_reset_scroll(target);
+        /* The outgoing vt keeps scroll_row=0 while inactive: its putchar
+         * path must stay inside its 2000-cell text_cells buffer (ring rows
+         * beyond the window would index into kernel BSS). */
+        vga_text_reset_scroll(old);
         vga_console_switched();
         vt_irq_restore(flags);
     }

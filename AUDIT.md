@@ -400,7 +400,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P0
 
-#### R4-N1 VGA 文本模式切走 vt 后 `scroll_row` 残留，非活动 vt 的 putchar 按陈旧偏移越界写 `text_cells`，确定性破坏内核 BSS ✅待修
+#### R4-N1 VGA 文本模式切走 vt 后 `scroll_row` 残留，非活动 vt 的 putchar 按陈旧偏移越界写 `text_cells`，确定性破坏内核 BSS ✅已修
 
 `src/drivers/vga.c` 新增的 CRTC 硬件滚动环（200 行 / 16000 cells）让**活动** vt 的 `vga_ctx.scroll_row` 随滚动增长（0–175）。`vt_do_switch`（`src/drivers/vt.c:240-253`）切换时只保存/恢复可见 25 行、并对**新进入**的 vt 调 `vga_text_reset_scroll(target)`——**旧 vt 的 `scroll_row` 不复位**。
 
@@ -409,6 +409,8 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 - `vga_clear` 的非活动分支、`vga_get/set_cursor` 均不复位 `scroll_row`；`vga_text_reset_scroll` 全库仅 `vt_do_switch` 对 target 调用一次。
 
 建议：`vt_do_switch` 在 `vt_active = target` 之后对 old 也调 `vga_text_reset_scroll(old)`（此时 old≠active，只清字段不写 CRTC）；更稳妥是 `vga_putchar`/`vga_update_cursor` 仅在 `vt == vt_active_index()` 时使用 `scroll_row`，非活动路径强制按 0 计。QEMU 文本模式（`-kernel` 无 VBE）下：vt0 刷屏→F2→vt0 跑 snake，预期内核 panic/BSS 损坏。
+
+**修复（已落地）**：采用方案 A——`vt_do_switch` 在 `vt_active = target` 之后追加 `vga_text_reset_scroll(old)`（`vt.c:255`）。此时 `old != vt_active_index()`，`vga_text_reset_scroll` 只清 `scroll_row` 字段、不写 CRTC（`vga.c:426-432` 已核对该分支）。此后非活动 vt 的 `scroll_row` 恒为 0，putchar 索引上限 `(0+24)*80+79=1999` 严格落在 2000-cell `text_cells` 内。`make test` 47/47、`make test-qemu` ALL PASS。
 
 ### P1
 
@@ -579,7 +581,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### 复核结论（本轮确认无新问题）
 
-- **R4-N1 状态**：`vt.c` `vt_do_switch` 仍只对 `target` 调 `vga_text_reset_scroll`，未复位 `old` vt 的 `scroll_row`——**P0 未修复**，结论维持。
+- **R4-N1 状态**：✅ 已修复——`vt_do_switch` 现对 old vt 同样调用 `vga_text_reset_scroll`（`vt.c`），非活动 vt 的 `scroll_row` 恒为 0。
 - **GDT 其余部分**：段选择子宏（kernel code 0x08/data 0x10、user code 0x18/data 0x20，index1-4）、`gdt_load` 的 ds/es/fs/gs/ss 重载+`jmp 0x08:.flush` 远跳、`lgdt` 24-bit 伪描述符、null 段与 access/granularity 组合逐一核对——除 TSS 项外无误；IDT `idt_set_task_gate(8,…)` 的 gate type/selector 编码本身正确，问题在 GDT 目标描述符。
 - **`tss.c` 其余字段**：`tss.esp0=stack_top`、`ss0=0x10`、`io_map_base=sizeof(tss)`（无 I/O bitmap→全放行，正确）、DF TSS 的 esp/cr3/eip/eflags=0x202/cs=0x08/ss=ds=es=fs=gs=0x10 与硬件任务切换语义匹配、`str` 验证逻辑正确（验证对象是普通 TSS，恰好是唯一能工作的那条路径）。
 - **内核 `src/lib/stdio.c` 其余**：`%s` NULL 跳过、`%%`、未知 specifier 原样输出、`sprintf`/`serial_printf` 路径、`vsprintf_helper` 的 `str`/`output` 二选一契约均正确（仅 R6-N2 宽度溢出）。
@@ -596,7 +598,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P0
 
-#### FB-4 VBE 模式下非活动 vt 的 ring3 进程输出"穿透"到可见屏，且 ^C/F1 随后失效 ⬜（穿透机制已定位，死机待复现确认）
+#### FB-4 VBE 模式下非活动 vt 的 ring3 进程输出"穿透"到可见屏，且 ^C/F1 随后失效 ✅已修（穿透根因；^C/F1 失效待现场复验）
 
 **现象**：vt0 上 `run` 运行 ring3 程序（如 snake.elf）后按 F2 切到 vt1，该进程的输出继续出现在 vt1 屏幕上（"指令穿透"）；随后 ^C 与 F1 均无响应。**仅 VBE 复现，VGA 文本模式无此问题**（用户实测确认）。
 
@@ -606,7 +608,9 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 **待确认**：^C/F1 完全失效是 (a) 屏幕被刷垃圾导致"看起来死了"，(b) 竞态进一步破坏了某种内核状态，还是 (c) 独立 bug——需要串口日志复现（panic 会留痕）。复现路径：VBE 模式（`-kernel`+GRUB/`-vga` 提供 fb，或 superdisk 经 GRUB ISO）→ vt0 `run snake.elf` → F2 → 观察 vt1 是否出现 snake 画面 → 等待/按键验证。
 
-**建议**：`vbe_target`/`vbe_cur` 不要做成可重入的全局——`vbe_putchar` 等把 `(ctx,target)` 作为参数/结构体贯穿，或 IRQ 路径用独立的 tick 上下文（保存/恢复 vbe_target/vbe_cur，或干脆 tick 时只翻转标志位、由下一次 putchar 完成擦/画）；`vbe_cursor_tick` 的 `vbe_select(vt_active_index())` 与主上下文 select 需要互斥（关中断或每 vt 独立 target 指针）。同时排查 ^C/F1 失效是否另有根因。
+**修复（已落地）**：采用方案 B——`vbe_cursor_tick` 是全库唯一 IRQ 上下文 VBE 调用者（`isr_handlers.c:15`），在函数入口保存 `vbe_target`/`vbe_cur`、退出前恢复（`vbe.c:253-280`），并把三段早退重构为单出口保证恢复必然执行。tick 自身的 select+擦/画仍作用于活动 vt scanout（合法的光标闪烁），被抢占的写者 globals 保持不变。`vbe_putchar`/`vbe_scroll_up`/`vbe_clear` 等所有主上下文路径由此免疫。`make test` 47/47、`make test-qemu` ALL PASS。
+
+**待现场复验**：^C/F1 失效若为穿透刷屏的观感下游则随本修复消失；若仍复现需串口日志确认是否为独立根因（panic 会留痕）。复现路径：VBE 模式 → vt0 `run snake.elf` → F2 → 观察 vt1 是否干净 → 验证 ^C/F1。
 
 ### P1
 

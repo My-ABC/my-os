@@ -251,24 +251,32 @@ static void vbe_scroll_up(void) {
 }
 
 void vbe_cursor_tick(void) {
+    volatile uint8_t *saved_target;
+    struct vbe_ctx *saved_cur;
+
     if (!vbe_available()) {
         return;
     }
+    /* This runs in IRQ context and can preempt a putchar/scroll mid-draw.
+     * vbe_target/vbe_cur are shared globals installed by vbe_select(), so
+     * without save/restore the interrupted writer would finish its glyph
+     * on the wrong terminal's framebuffer (cross-vt output bleed). */
+    saved_target = vbe_target;
+    saved_cur = vbe_cur;
     /* Only the visible terminal's cursor blinks; inactive vts keep a
      * frozen cursor inside their backing stores. */
     vbe_select(vt_active_index());
-    if (!vbe_cur->cursor_enabled) {
-        return;
+    if (vbe_cur->cursor_enabled &&
+        ++vbe_cur->cursor_blink_ticks >= 50U) {
+        vbe_cur->cursor_blink_ticks = 0;
+        if (vbe_cur->cursor_visible) {
+            vbe_erase_cursor();
+        } else {
+            vbe_draw_cursor();
+        }
     }
-    if (++vbe_cur->cursor_blink_ticks < 50U) {
-        return;
-    }
-    vbe_cur->cursor_blink_ticks = 0;
-    if (vbe_cur->cursor_visible) {
-        vbe_erase_cursor();
-    } else {
-        vbe_draw_cursor();
-    }
+    vbe_target = saved_target;
+    vbe_cur = saved_cur;
 }
 
 int vbe_available(void) {
