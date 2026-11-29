@@ -71,3 +71,32 @@ loops.
 > Note: `kmain` mixes real init with boot-time self-test logging. The
 > serial markers (`MyOS v0.0.1`, `[HEAP] ...`, `[PAGING] ...`) are part of
 > the QEMU integration contract in `test/integration/`.
+
+## Disk boot path (`boot/bootloader.asm`)
+
+`make boot-img` builds `build/boot.img`, a raw hard-disk image booted
+with `qemu-system-i386 -drive file=build/boot.img,format=raw,if=ide`:
+
+- Sector 0: stage-1 MBR (serial init, A20 via port 0x92, CHS read of
+  sectors 1–3 to `0x7E00`). The BIOS drive letter in `DL` is saved to
+  `0x510` — int13 calls never hardcode a drive number.
+- Sectors 1–3: stage-2 — E820 memory map converted to Multiboot mmap
+  format at `0x9800`, Multiboot info at `0xA000` (flags `0x41`), EDD
+  check (`AH=41h`), then the kernel is read from **LBA 2048**.
+- File offset 2044 (phys `0x83FC`): kernel size in bytes, patched by
+  the Makefile.
+- LBA 2048+: kernel raw binary (`objcopy -O binary`), loaded to
+  `0x100000`.
+
+int13 EDD's DAP uses a 16:16 `seg:off` buffer, capping linear addresses
+at ~`0x10FFEF`, so the kernel cannot be read directly to `0x100000`.
+Stage-2 reads ≤127-sector chunks into a bounce buffer at `0x10000` and
+copies them up with 32-bit `rep movsb` in flat real mode. Serial markers:
+`A` serial OK, `B` A20 OK, `C` E820 done, `F` kernel loaded, `E` PM
+entry; `X`/`v` mark failures. The handoff contract is `eax=0x2BADB002`,
+`ebx=0xA000` (Multiboot info), then `jmp 0x101000` (`start`).
+
+> Floppy boot is not viable: SeaBIOS's floppy int13 has no EDD
+> (`AH=41h/42h` fail), and QEMU floppy images max out at 2.88 MiB while
+> the kernel raw binary is >5 MiB. The bootloader therefore targets the
+> hard-disk MBR path only.

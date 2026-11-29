@@ -63,3 +63,28 @@ GRUB 据此把内核加载到物理 1 MiB 并跳转到 `start`，`%ebx` 为 Mult
 > 注意：`kmain` 把真实初始化和启动期自检日志混在一起。串口标记
 > （`MyOS v0.0.1`、`[HEAP] ...`、`[PAGING] ...`）是
 > `test/integration/` QEMU 契约的一部分。
+
+## 硬盘引导路径（`boot/bootloader.asm`）
+
+`make boot-img` 生成 `build/boot.img` 原始硬盘镜像，用
+`qemu-system-i386 -drive file=build/boot.img,format=raw,if=ide` 引导：
+
+- 扇区 0：stage-1 MBR（串口初始化、port 0x92 开 A20、CHS 读扇区 1–3
+  到 `0x7E00`）。BIOS 给的盘号 `DL` 存入 `0x510`，int13 一律不硬编码。
+- 扇区 1–3：stage-2——E820 内存图转成 Multiboot mmap 格式放 `0x9800`，
+  Multiboot info 放 `0xA000`（flags `0x41`），EDD 检查（`AH=41h`），
+  然后从 **LBA 2048** 读内核。
+- 文件偏移 2044（物理 `0x83FC`）：内核字节数，由 Makefile patch。
+- LBA 2048+：内核 raw binary（`objcopy -O binary`），加载到 `0x100000`。
+
+int13 EDD 的 DAP 缓冲区是 16:16 `seg:off`，线性地址上限约
+`0x10FFEF`，无法直接读到 `0x100000`。stage-2 每次读 ≤127 扇区到
+`0x10000` 的 bounce buffer，再用 flat real mode 的 32 位 `rep movsb`
+拷到高位。串口标记：`A` 串口 OK、`B` A20 OK、`C` E820 完成、
+`F` 内核读完、`E` 进保护模式；`X`/`v` 为失败。交接约定
+`eax=0x2BADB002`、`ebx=0xA000`（Multiboot info），随后
+`jmp 0x101000`（`start`）。
+
+> 软盘引导不可行：SeaBIOS 软盘 int13 无 EDD（`AH=41h/42h` 失败），
+> 且 QEMU 软盘镜像上限 2.88 MiB，小于 >5 MiB 的内核 raw。
+> bootloader 只支持硬盘 MBR 路径。
