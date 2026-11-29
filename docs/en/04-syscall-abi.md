@@ -9,15 +9,15 @@ Definitions live in `include/os/syscall.h`, implementation in `src/os/syscall.c`
 
 - Trigger: execute `int 0x80`. IDT gate `0x80` is a DPL=3 32-bit trap gate (`idt_set_entry(0x80, syscall, 0x08, 0xEF)` in `idt.c`); both Ring 3 and Ring 0 (CPL ≤ 3) can invoke it.
 - Assembly stub `syscall`: saves registers and segment selectors in the `struct irq_frame` layout, calls `syscall_handler`, then reuses the IRQ0 restore sequence to return.
-- **Register convention** — two-level numbering:
-  - `eax` = system call **class** (1–7, the `SYS_*` group)
-  - `ebx` = **sub-operation** number within that class
+- **Register convention**:
+  - `eax` packs both numbers: **ah (bits 15–8) = class** (`SYS_*`, 1–7), **al (bits 7–0) = sub-operation** — i.e. `eax = (class << 8) | op`
   - `ecx` = argument 1, `edx` = argument 2, `esi` = argument 3; at most 3 arguments, no stack arguments
+  - `ebx` is **unused** — not an argument, not a return value; callers may use it as a scratch register
   - `eax` also carries the return value on exit
   - All other general-purpose registers are preserved by `pushad`/`popad`
 - **Interrupt state**: a trap gate does not clear IF, so the handler inherits the caller's interrupt state (Ring 3 user EFLAGS is `0x202`, i.e. IF=1). IRQ0 (PIT) and IRQ1 (keyboard) can therefore fire while the handler runs: the keyboard IRQ fills the scancode ring buffer, so the `keyboard_wait_key` blocking wait inside `IO_READ`/`IO_GETCHAR` is woken normally. IRQ0 sees a kernel-mode frame (`cs & 3 != 3`), and `ring3_timer_switch` does not switch in the middle of a kernel syscall; processes can explicitly yield at a safe syscall boundary with `PROC_YIELD`.
 - **Return value**: `eax`. Both undefined classes and unknown sub-operation numbers inside a known class return `-1` (`0xFFFFFFFF`). **There is no errno; error semantics are not uniform.**
-- **Ring 0 calls**: the kernel can invoke calls via `sys_call(klass, op, arg1, arg2, arg3)` (inline `int 0x80`) or raw `int 0x80`. In kernel context `ring3_current_pid()` returns 0, so `PROC_GETPID` returns 0 and `IO_WRITE` is silently dropped by the foreground check (which requires `pid != 0`).
+- **Ring 0 calls**: the kernel can invoke calls via `sys_call(klass, op, arg1, arg2, arg3)` (inline `int 0x80`, which packs `(klass << 8) | op` into eax) or raw `int 0x80`. In kernel context `ring3_current_pid()` returns 0, so `PROC_GETPID` returns 0 and `IO_WRITE` is silently dropped by the foreground check (which requires `pid != 0`).
 - C wrappers: `sys_call` plus `sys_malloc`/`sys_calloc`/`sys_realloc`/`sys_free`/`sys_shutdown`/`sys_reboot`/`sys_getpid` (`include/os/syscall.h`).
 
 ## System call classes
@@ -130,7 +130,7 @@ and current limitations.
 - **User heap metadata is user-writable**: `MEMORY_FREE`/`MEMORY_REALLOC` now range-check the pointer and clamp copies to the block's mapped capacity, but `struct user_block` (magic/size/pages/next) lives in user-writable pages and the free-list walk (`user_find_free`/`user_remove_free`/`user_restore_pages`) performs no validation — a forged `next` still panics the kernel (`kfault.elf` test). The real fix requires moving block metadata out of user pages.
 - **No ABI versioning**: class/sub-operation numbers are bare integers with no version field.
 - **Non-uniform error semantics**: undefined classes and unknown sub-operations return `-1`, memory-operation failures return 0 (NULL), and successful calls return 0/pointer/timestamp depending on the call; callers must check each one.
-- **Blocking calls yield only at wait points**: IRQ0 still fires during `IO_READ`/`IO_GETCHAR`, but `ring3_timer_switch` sees a kernel-mode frame and returns without switching. The keyboard waits inside `sys_gets`/`IO_GETCHAR` do yield cooperatively via `sys_keyboard_wait_yield` (the syscall rewinds `eip` and restarts on resume, preserving any partially-read line); other Ring 3 processes therefore run while input is pending, but a syscall doing non-wait work still cannot be preempted.
+- **Blocking calls yield only at wait points**: IRQ0 still fires during `IO_READ`/`IO_GETCHAR`, but `ring3_timer_switch` sees a kernel-mode frame and returns without switching. The keyboard waits inside `sys_gets`/`IO_GETCHAR` and the `TIME_SLEEP` park do yield cooperatively: the handler rewinds `eip` past `int 0x80`, diverts to a saved kernel frame via `syscall_switch_frame`, and returns the packed `(class << 8) | op` word — the stub writes it into the frame's `eax` slot, so the restarted `int 0x80` re-decodes the same class/op from `ah`/`al` (arguments in `ecx`/`edx`/`esi` are preserved; `ebx` is not part of the ABI). `sys_gets` additionally keeps per-process resume state so a mid-line yield does not drop consumed characters; other Ring 3 processes therefore run while input is pending, but a syscall doing non-wait work still cannot be preempted.
 - **`IO_READ`/`IO_GETCHAR` only talk to the keyboard**: no file/console abstraction, and no foreground check — a background process on the same vt can consume keystrokes intended for the foreground process. Arrow keys are delivered as the control bytes `KEYBOARD_KEY_UP`/`DOWN`/`LEFT`/`RIGHT` (0x01–0x04); `IO_GETCHAR` returns them as ordinary char values while `IO_READ` stores them raw in the buffer and echoes them — consumers needing line editing should filter them or use `IO_GETCHAR`.
 - **No device-access interfaces** (serial, raw ATA, etc.) and no process create/wait calls (`PROC_EXIT` exists; `kill` is still shell-only).
 - The fd table is global and fds are not reclaimed on process exit; `FS_READ`/`FS_WRITE` do whole-file read-modify-write, so I/O is expensive.

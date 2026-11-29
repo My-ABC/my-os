@@ -16,7 +16,7 @@
 #define USER_STACK_TOP_0        0x00810000U
 #define USER_STACK_TOP_1        0x00820000U
 /* Fixed user page holding the signal restorer stub
- * (mov eax,SYS_SIG; mov ebx,SIG_RETURN; int 0x80). Each process gets its
+ * (mov eax,(SYS_SIG<<8)|SIG_RETURN; int 0x80). Each process gets its
  * own private trampoline page inside its own address space. */
 #define USER_SIG_TRAMPOLINE     0x00900000U
 
@@ -142,20 +142,16 @@ static int mm_install_sig_trampoline(struct user_mm *mm) {
         pmm_free_page(physical);
         return 0;
     }
-    /* mov eax, SYS_SIG ; mov ebx, SIG_RETURN ; int 0x80 */
+    /* mov eax, (SYS_SIG<<8)|SIG_RETURN ; int 0x80 — class/op packed
+     * into ah/al; ebx is unused by the ABI. */
     code[0] = 0xB8U;
-    code[1] = 7U;
-    code[2] = 0U;
-    code[3] = 0U;
-    code[4] = 0U;
-    code[5] = 0xBBU;
-    code[6] = 3U;
-    code[7] = 0U;
-    code[8] = 0U;
-    code[9] = 0U;
-    code[10] = 0xCDU;
-    code[11] = 0x80U;
-    for (uint32_t i = 12; i < PAGE_SIZE; ++i) code[i] = 0x90U;
+    code[1] = 0x03U;
+    code[2] = 0x07U;
+    code[3] = 0x00U;
+    code[4] = 0x00U;
+    code[5] = 0xCDU;
+    code[6] = 0x80U;
+    for (uint32_t i = 7; i < PAGE_SIZE; ++i) code[i] = 0x90U;
     paging_unmap_physical();
     paging_mm_map(mm, USER_SIG_TRAMPOLINE, physical,
                   PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER);

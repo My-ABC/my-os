@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 /* mini-libc raw syscall wrappers for the MyOS class/sub-op ABI.
  *
- * ABI: eax = class (SYS_*), ebx = sub-operation, ecx/edx/esi = args,
- * int 0x80, return value in eax. All wrappers are cdecl: the caller
- * cleans the stack.
+ * ABI: eax = (class << 8) | op  (ah = class, al = op),
+ * ecx/edx/esi = args, int 0x80, return value in eax. ebx is unused.
+ * All wrappers are cdecl: the caller cleans the stack.
  *
  * The kernel handler may clobber every register, so the wrappers save
  * and restore the callee-saved set (ebx/esi/edi/ebp) around int 0x80 —
@@ -26,8 +26,11 @@ syscall0:
     push edi
     push esi
     push ebx
-    mov eax, [esp + 20]
-    mov ebx, [esp + 24]
+    mov eax, [esp + 20]        /* klass */
+    shl eax, 8
+    mov ebx, [esp + 24]        /* op — ebx is scratch here; restored below */
+    and ebx, 0xFF
+    or  eax, ebx               /* eax = (klass<<8)|op */
     int 0x80
     pop ebx
     pop esi
@@ -44,7 +47,10 @@ syscall1:
     push ebx
     mov ecx, [esp + 28]
     mov eax, [esp + 20]
+    shl eax, 8
     mov ebx, [esp + 24]
+    and ebx, 0xFF
+    or  eax, ebx
     int 0x80
     pop ebx
     pop esi
@@ -62,7 +68,10 @@ syscall2:
     mov ecx, [esp + 28]
     mov edx, [esp + 32]
     mov eax, [esp + 20]
+    shl eax, 8
     mov ebx, [esp + 24]
+    and ebx, 0xFF
+    or  eax, ebx
     int 0x80
     pop ebx
     pop esi
@@ -81,7 +90,10 @@ syscall3:
     mov edx, [esp + 32]
     mov esi, [esp + 36]
     mov eax, [esp + 20]
+    shl eax, 8
     mov ebx, [esp + 24]
+    and ebx, 0xFF
+    or  eax, ebx
     int 0x80
     pop ebx
     pop esi

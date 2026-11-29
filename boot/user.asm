@@ -2,7 +2,7 @@ section .user.text progbits alloc exec nowrite
 
 global user_entry
 
-; Syscall ABI: eax = class, ebx = sub-op, args in ecx/edx/esi.
+; Syscall ABI: eax = (class << 8) | op, args in ecx/edx/esi.
 %define SYS_IO       1
 %define SYS_TIME     2
 %define SYS_PROCESS  5
@@ -14,13 +14,11 @@ global user_entry
 user_entry:
     sub esp, 64
 .run:
-    mov eax, SYS_TIME
-    mov ebx, TIME_GET
+    mov eax, (SYS_TIME << 8) | TIME_GET
     int 0x80
     mov ebp, eax
 
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_GETPID
+    mov eax, (SYS_PROCESS << 8) | PROC_GETPID
     int 0x80
     mov ebx, eax
 
@@ -53,19 +51,16 @@ user_entry:
     inc edi
     mov byte [edi], 0
 
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, esp
     int 0x80
 
 .wait_next_second:
-    mov eax, SYS_TIME
-    mov ebx, TIME_GET
+    mov eax, (SYS_TIME << 8) | TIME_GET
     int 0x80
     cmp eax, ebp
     jne .run
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_YIELD
+    mov eax, (SYS_PROCESS << 8) | PROC_YIELD
     int 0x80
     jmp .wait_next_second
 

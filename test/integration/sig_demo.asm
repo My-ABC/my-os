@@ -55,14 +55,12 @@ sig_demo_start:
     times 0x100 - ($ - sig_demo_start) db 0
 sig_demo_code:
     ; IO_WRITE "SIGDEMO-START"
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, start_msg + VBASE
     int 0x80
 
     ; SIG_SIGNAL(SIGINT, sig_handler)
-    mov eax, SYS_SIG
-    mov ebx, SIG_SIGNAL
+    mov eax, (SYS_SIG << 8) | SIG_SIGNAL
     mov ecx, SIGINT
     mov edx, sig_handler + VBASE
     int 0x80
@@ -70,15 +68,13 @@ sig_demo_code:
     je .fail
 
     ; IO_WRITE "SIGDEMO-ARMED"
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, armed_msg + VBASE
     int 0x80
 
     mov ecx, SENTINEL
 .wait_loop:
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_YIELD
+    mov eax, (SYS_PROCESS << 8) | PROC_YIELD
     int 0x80
     cmp byte [handled_flag + VBASE], 0
     je .wait_loop
@@ -88,30 +84,25 @@ sig_demo_code:
     jne .fail
 
     ; IO_WRITE "SIGDEMO-AFTER"
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, after_msg + VBASE
     int 0x80
 
     ; IO_WRITE "SIGDEMO-DONE"
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, done_msg + VBASE
     int 0x80
 
     ; PROC_EXIT
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_EXIT
+    mov eax, (SYS_PROCESS << 8) | PROC_EXIT
     xor ecx, ecx
     int 0x80
 
 .fail:
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, fail_msg + VBASE
     int 0x80
-    mov eax, SYS_PROCESS
-    mov ebx, PROC_EXIT
+    mov eax, (SYS_PROCESS << 8) | PROC_EXIT
     xor ecx, ecx
     int 0x80
 .halt:
@@ -121,8 +112,7 @@ sig_demo_code:
 ; kernel-placed restorer which issues SIG_RETURN.
 sig_handler:
     mov byte [handled_flag + VBASE], 1
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, handled_msg + VBASE
     int 0x80
     mov ecx, 0xDEADBEEF        ; clobber a caller-saved register

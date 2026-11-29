@@ -9,15 +9,15 @@ English: [English version](../en/04-syscall-abi.md)
 
 - 触发方式：执行 `int 0x80`。IDT 门 `0x80` 为 DPL=3 的 32 位陷阱门（trap gate，`idt.c` 中 `idt_set_entry(0x80, syscall, 0x08, 0xEF)`），Ring 3 和 Ring 0（CPL ≤ 3）都可以触发。
 - 汇编桩 `syscall`：按 `struct irq_frame` 布局保存寄存器与段寄存器，调用 `syscall_handler`，再复用 IRQ0 的恢复序列返回。
-- **寄存器约定**——两级编号：
-  - `eax` = 系统调用**大类**（1–7，即 `SYS_*` 组）
-  - `ebx` = 该大类内的**子操作号**
+- **寄存器约定**：
+  - `eax` 同时打包两个编号：**ah（bit 15–8）= 大类**（`SYS_*`，1–7），**al（bit 7–0）= 子操作号**——即 `eax = (class << 8) | op`
   - `ecx` = 参数 1，`edx` = 参数 2，`esi` = 参数 3；最多 3 个参数，无栈传参
+  - `ebx` **不使用**——不作参数、不作返回值；调用方可将其当普通暂存寄存器
   - `eax` 同时承载返回值
   - 除 `eax` 外所有通用寄存器由 `pushad`/`popad` 保证不变
 - **中断状态**：陷阱门不清除 IF，handler 继承调用者的中断状态（Ring 3 用户态 EFLAGS 为 `0x202`，即 IF=1）。因此 IRQ0（PIT）和 IRQ1（键盘）可以在 handler 执行期间触发：键盘 IRQ 会把扫描码放入环形缓冲，`IO_READ`/`IO_GETCHAR` 的 `keyboard_wait_key` 阻塞等待因此可以被正常唤醒。IRQ0 命中的是内核态帧（`cs & 3 != 3`），`ring3_timer_switch` 不会在内核系统调用中途切换；进程可以在安全的系统调用边界通过 `PROC_YIELD` 主动让出 CPU。
 - **返回值**：`eax`。未定义的大类与已知大类内未知的子操作号都返回 `-1`（`0xFFFFFFFF`）。**没有 errno，错误语义不统一**。
-- **Ring 0 调用**：内核可通过 `sys_call(klass, op, arg1, arg2, arg3)`（内联 `int 0x80`）或直接 `int 0x80` 调用。内核上下文中 `ring3_current_pid()` 返回 0，因此 `PROC_GETPID` 返回 0，`IO_WRITE` 因前后台检查（要求 `pid != 0`）被静默丢弃。
+- **Ring 0 调用**：内核可通过 `sys_call(klass, op, arg1, arg2, arg3)`（内联 `int 0x80`，内部把 `(klass << 8) | op` 打包进 eax）或直接 `int 0x80` 调用。内核上下文中 `ring3_current_pid()` 返回 0，因此 `PROC_GETPID` 返回 0，`IO_WRITE` 因前后台检查（要求 `pid != 0`）被静默丢弃。
 - C 侧封装：`sys_call` 以及 `sys_malloc`/`sys_calloc`/`sys_realloc`/`sys_free`/`sys_shutdown`/`sys_reboot`/`sys_getpid`（`include/os/syscall.h`）。
 
 ## 系统调用大类
@@ -130,7 +130,7 @@ pending/blocked/handler 状态、Ctrl+C `SIGINT` 投递、经
 - **用户堆元数据可被用户改写**：`MEMORY_FREE`/`MEMORY_REALLOC` 现已做指针范围检查并把拷贝量钳制到块的实际映射容量，但 `struct user_block`（magic/size/pages/next）位于用户可写页内，空闲链表遍历（`user_find_free`/`user_remove_free`/`user_restore_pages`）零校验——伪造 `next` 仍会让内核 panic（`kfault.elf` 测试覆盖）。根治需要把块元数据移出用户页。
 - **无 ABI 版本**：大类/子操作号是裸整数，无版本字段。
 - **错误语义不统一**：未定义大类与未知子操作返回 `-1`，内存操作失败返回 0（NULL），成功调用各自返回 0/指针/时间戳，调用方需逐个判断。
-- **阻塞调用只在等待点让出**：`IO_READ`/`IO_GETCHAR` 期间 IRQ0 照常触发，但 `ring3_timer_switch` 看到的是内核态帧而直接返回。`sys_gets`/`IO_GETCHAR` 内的键盘等待会经 `sys_keyboard_wait_yield` 合作式让出（syscall 回退 `eip`、恢复后重启，已读部分行不丢失）；因此输入等待期间其它 Ring 3 进程可以运行，但做非等待工作的 syscall 仍不可被抢占。
+- **阻塞调用只在等待点让出**：`IO_READ`/`IO_GETCHAR` 期间 IRQ0 照常触发，但 `ring3_timer_switch` 看到的是内核态帧而直接返回。`sys_gets`/`IO_GETCHAR` 的键盘等待与 `TIME_SLEEP` 睡眠都会经 yield 合作式让出：handler 回退 `eip` 越过 `int 0x80`，经 `syscall_switch_frame` 转入保存的内核帧，并返回打包好的 `(class << 8) | op` 字——桩把它写进帧的 `eax` 槽，重启的 `int 0x80` 再从 `ah`/`al` 解出同样的 class/op（`ecx`/`edx`/`esi` 参数保持不动；`ebx` 不属于 ABI）。`sys_gets` 另有按进程保存的续读状态，行中途让出不会丢已读字符；因此输入等待期间其它 Ring 3 进程可以运行，但做非等待工作的 syscall 仍不可被抢占。
 - **`IO_READ`/`IO_GETCHAR` 只认键盘**：不经过文件/控制台抽象，且无前台检查——同一 vt 上的后台进程可以消费本应属于前台进程的按键。方向键以控制字节 `KEYBOARD_KEY_UP`/`DOWN`/`LEFT`/`RIGHT`（0x01–0x04）形式下发：`IO_GETCHAR` 将其作为普通字符返回，`IO_READ` 原样写入缓冲区并回显——需要行编辑的调用方应自行过滤或改用 `IO_GETCHAR`。
 - **无设备访问接口**（串口、ATA 直访等）；无进程创建/等待类调用（`PROC_EXIT` 已有，`kill` 仍只能由 Shell 发起）。
 - fd 表全局共享且进程退出不回收 fd；`FS_READ`/`FS_WRITE` 为整文件读改写，I/O 复杂度高。

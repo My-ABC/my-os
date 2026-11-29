@@ -56,8 +56,8 @@ More modules (`signal.h`, wide-char support, `FILE*` buffering, high-level wrapp
 
 The wrappers marshal C arguments into the ABI registers:
 
-- `eax` = syscall class (`SYS_IO`…`SYS_SIG`)
-- `ebx` = sub-operation
+- `eax` = `(class << 8) | op` — ah = syscall class (`SYS_IO`…`SYS_SIG`), al = sub-operation
+- `ebx` is unused by the ABI (wrappers still save/restore it as callee-saved)
 - `ecx`/`edx`/`esi` = arguments 1–3
 - return value in `eax`
 

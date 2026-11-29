@@ -3,8 +3,8 @@
 
 #include "stdint.h"
 
-// 系统调用 ABI：eax = 大类（SYS_*），ebx = 子操作号，
-// 参数依次为 ecx、edx、esi（最多 3 个），返回值在 eax。
+// 系统调用 ABI：eax = (大类 << 8) | 子操作号（ah = SYS_*，al = op），
+// 参数依次为 ecx、edx、esi（最多 3 个），返回值在 eax。ebx 不使用。
 
 // 大类
 #define SYS_IO       1   // 控制台 / 键盘输入输出

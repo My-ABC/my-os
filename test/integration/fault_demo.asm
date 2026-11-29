@@ -66,25 +66,21 @@ fault_demo_code:
     add edi, 0x1000
     cmp edi, esi
     jb .touch
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, stack_ok + VBASE
     int 0x80
 %elif FAULT_MODE = 1
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, unmapped_msg + VBASE
     int 0x80
     mov eax, [0x80000000]
 %elif FAULT_MODE = 2
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, prot_msg + VBASE
     int 0x80
     mov dword [fault_demo_code + VBASE], 0
 %elif FAULT_MODE = 3
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, oom_msg + VBASE
     int 0x80
     ; Drain physical memory through the global user heap. Large blocks go
@@ -93,15 +89,13 @@ fault_demo_code:
     ; reclaimed when a process dies.
     mov ecx, 0x00100000
 .big:
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_MALLOC
+    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
     int 0x80
     test eax, eax
     jnz .big
     mov ecx, 0x00001000
 .small:
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_MALLOC
+    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
     int 0x80
     test eax, eax
     jnz .small
@@ -115,8 +109,7 @@ fault_demo_code:
     cmp edi, 0x3FF00000
     jb .touch
 %else
-    mov eax, SYS_IO
-    mov ebx, IO_WRITE
+    mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, kfault_msg + VBASE
     int 0x80
     ; user_block headers live in user-writable heap pages and
@@ -125,18 +118,15 @@ fault_demo_code:
     ; (header+16 == ptr-4) with an unmapped address, then malloc a
     ; 2-page block: the search advances past our block and the kernel
     ; dereferences 0xDEADBEEF -> illegal kernel page fault -> panic.
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_MALLOC
+    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
     mov ecx, 64
     int 0x80
     mov esi, eax              ; esi = payload ptr A
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_FREE
+    mov eax, (SYS_MEMORY << 8) | MEMORY_FREE
     mov ecx, esi
     int 0x80
     mov dword [esi - 4], 0xDEADBEEF
-    mov eax, SYS_MEMORY
-    mov ebx, MEMORY_MALLOC
+    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
     mov ecx, 5000             ; needs 2 pages > block->pages (1)
     int 0x80
 %endif

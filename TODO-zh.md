@@ -64,7 +64,7 @@
   - [x] 新增 `SYS_TIME`/`TIME_SLEEP` 系统调用，参数为微秒级时长。
   - [x] 用 QEMU 测试验证亚毫秒级睡眠精度与信号检查。
 - [ ] **完善用户态与系统调用接口**
-  - [ ] 定义稳定、版本化的系统调用 ABI、参数约定和错误码。（`eax`/`ebx` 两级大类/子操作号、参数走 `ecx`/`edx`/`esi` 已记录在 `docs/zh/04-syscall-abi.md`；尚无版本机制。）
+  - [ ] 定义稳定、版本化的系统调用 ABI、参数约定和错误码。（大类/子操作号打包进 `eax` 为 `(class << 8) | op`——ah/al——参数走 `ecx`/`edx`/`esi`，`ebx` 不使用；已记录在 `docs/zh/04-syscall-abi.md`；尚无版本机制。）
   - [ ] 校验用户指针、长度和地址范围，提供安全的用户/内核数据复制。（FS 与控制台系统调用已按页映射存在性校验指针（`sys_user_buffer_ok`/`paging_mm_get_phys`）；`MEMORY_REALLOC` 仍无校验解引用块头，保留为 `kfault.elf` panic 演示路径。）
   - [ ] 完善进程创建、退出、等待、信号/事件及资源回收接口。（已有 `PROC_EXIT`/`PROC_YIELD`/`PROC_LIST`/`PROC_SET_FG`/`PROC_EXEC` 和信号集；仍无 fork/wait 或每进程 fd 表。）
   - [ ] 增加文件、目录、控制台、时间和设备访问所需的系统调用。（`SYS_FS` 子操作 1–12、`TIME_GET`/`TIME_TO`/`TIME_SLEEP`、控制台读写已有；设备访问仍缺。）

@@ -64,7 +64,7 @@ This document tracks completed work and the project roadmap. When an item is com
   - [x] Add a `SYS_TIME`/`TIME_SLEEP` syscall taking a microsecond duration.
   - [x] Verify sub-millisecond sleep precision and signal checks with QEMU tests.
 - [ ] **Complete the user-space and system-call interfaces**
-  - [ ] Define a stable, versioned system-call ABI, argument conventions, and error codes. (Two-level class/sub-op numbering in `eax`/`ebx` with args in `ecx`/`edx`/`esi` is documented in `docs/en/04-syscall-abi.md`; no versioning yet.)
+  - [ ] Define a stable, versioned system-call ABI, argument conventions, and error codes. (Class/op are packed into `eax` as `(class << 8) | op` — ah/al — with args in `ecx`/`edx`/`esi` and `ebx` unused; documented in `docs/en/04-syscall-abi.md`; no versioning yet.)
   - [ ] Validate user pointers, lengths, and address ranges; provide safe user/kernel data-copy helpers. (FS and console syscalls validate pointers by page presence via `sys_user_buffer_ok`/`paging_mm_get_phys`; `MEMORY_REALLOC` still dereferences the block header unchecked and is kept as the `kfault.elf` panic demo.)
   - [ ] Complete process creation, exit, wait, signal/event, and resource-reclamation interfaces. (`PROC_EXIT`/`PROC_YIELD`/`PROC_LIST`/`PROC_SET_FG`/`PROC_EXEC` and the signal set exist; still no fork/wait or per-process fd table.)
   - [ ] Add system calls for file, directory, console, time, and device access. (`SYS_FS` ops 1–12, `TIME_GET`/`TIME_TO`/`TIME_SLEEP`, and console read/write exist; device access is still missing.)
