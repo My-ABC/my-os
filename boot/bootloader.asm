@@ -52,15 +52,9 @@ start:
     mov al, 0xC7
     out dx, al
 
-    ; 'A'
-    mov dx, 0x3F8 + 5
-.wait_a:
-    in al, dx
-    test al, 0x20
-    jz .wait_a
-    mov dx, 0x3F8
-    mov al, 'A'
-    out dx, al
+    ; 串口就绪
+    mov si, msg_s1_ok
+    call puts
 
     ; A20
     in al, 0x92
@@ -81,19 +75,22 @@ start:
     cmp byte [0x0000], 0x5A
     je .a20_off
 
-    ; 'B'
-    mov dx, 0x3F8 + 5
-.wait_b:
-    in al, dx
-    test al, 0x20
-    jz .wait_b
-    mov dx, 0x3F8
-    mov al, 'B'
-    out dx, al
+    mov si, msg_a20
+    call puts
+
+    ; 保存盘号并打印
+    mov si, msg_drive
+    call puts
+    movzx eax, byte [0x510]
+    call puthex
+    mov si, msg_nl
+    call puts
 
     ; 加载 stage2：int13 AH=02h CHS 读 3 个扇区
     ; LBA1-3 = 磁道0 磁头0 扇区2-4（首磁道几何与盘容量无关）
     ; ES:BX = 0:0x7E00，3*512=1536 字节，止于 0x83FF 不跨 64K
+    mov si, msg_ld2
+    call puts
     mov ah, 0x02
     mov al, 0x03
     mov ch, 0x00
@@ -103,33 +100,130 @@ start:
     mov bx, 0x7E00
     int 0x13
     jc .load_fail
+    mov si, msg_ld2_ok
+    call puts
     jmp stage2
 
 .load_fail:
-    mov dx, 0x3F8 + 5
-.wait_x:
-    in al, dx
-    test al, 0x20
-    jz .wait_x
-    mov dx, 0x3F8
-    mov al, 'X'
-    out dx, al
+    mov si, msg_ld2_bad
+    call puts
     jmp .hang
 
 .a20_off:
-    mov dx, 0x3F8 + 5
-.wait_y:
-    in al, dx
-    test al, 0x20
-    jz .wait_y
-    mov dx, 0x3F8
-    mov al, 'X'
-    out dx, al
+    mov si, msg_a20_bad
+    call puts
     jmp .hang
 
 .hang:
     hlt
     jmp .hang
+
+; ================= 串口打印例程（stage1/2 共用，DS=0）=================
+;
+; 约定：ser_putc 保留 ax/dx；puts 用 DS:SI=NUL 结尾串，返回时 si 越过结尾；
+; puthex/putdec 保留除标志位外的全部寄存器。
+
+ser_putc:                       ; al = 字符
+    push dx
+    push ax
+    mov dx, 0x3F8 + 5
+.sp_wait:
+    in al, dx
+    test al, 0x20
+    jz .sp_wait
+    pop ax
+    mov dx, 0x3F8
+    out dx, al
+    pop dx
+    ret
+
+puts:                           ; DS:SI = 字符串
+    lodsb
+    test al, al
+    jz .puts_done
+    call ser_putc
+    jmp puts
+.puts_done:
+    ret
+
+putcrlf:
+    mov si, msg_crlf
+    jmp puts
+
+puthex:                         ; eax -> "0x%08x"
+    push eax
+    push ecx
+    push edx
+    push ebx
+    push si
+    mov ebx, eax
+    mov si, msg_hexpfx
+    call puts
+    mov ecx, 8
+.phx:
+    rol ebx, 4
+    mov edx, ebx
+    and edx, 0x0F
+    cmp dl, 10
+    jb .phx_d
+    add dl, 'A' - 10 - '0'
+.phx_d:
+    add dl, '0'
+    mov al, dl
+    call ser_putc
+    loop .phx
+    pop si
+    pop ebx
+    pop edx
+    pop ecx
+    pop eax
+    ret
+
+putdec:                         ; eax -> 十进制（无前导零）
+    push eax
+    push ecx
+    push edx
+    push bx
+    push si
+    mov bx, 0x60F              ; 数字缓冲 0x600-0x60F（倒序填充）
+    mov byte [bx], 0
+    mov ecx, 10
+.pd_div:
+    xor edx, edx
+    div ecx                    ; edx:eax / ecx -> eax 商, edx 余
+    add dl, '0'
+    dec bx
+    mov [bx], dl
+    test eax, eax
+    jnz .pd_div
+    mov si, bx
+.pd_pr:
+    mov al, [si]
+    test al, al
+    jz .pd_done
+    call ser_putc
+    inc si
+    jmp .pd_pr
+.pd_done:
+    pop si
+    pop bx
+    pop edx
+    pop ecx
+    pop eax
+    ret
+
+; ================= stage1 字符串 =================
+msg_s1_ok:   db "[s1] COM1 ok", 13, 10, 0
+msg_a20:     db "[s1] A20 on", 13, 10, 0
+msg_a20_bad: db "[s1] A20 still disabled", 13, 10, 0
+msg_drive:   db "[s1] boot drive DL=", 0
+msg_ld2:     db "[s1] CHS read LBA1-3 -> 0x7E00", 13, 10, 0
+msg_ld2_ok:  db "[s1] stage2 ok", 13, 10, 0
+msg_ld2_bad: db "[s1] CHS read failed", 13, 10, 0
+msg_fail:    db "[boot] FAILED", 13, 10, 0
+msg_nl:      db 13, 10, 0
+msg_crlf:    db 13, 10, 0
+msg_hexpfx:  db "0x", 0
 
 times 510-($ - $$) db 0
 dw 0xAA55
@@ -146,6 +240,9 @@ times 512-($ - $$) db 0
 ;   0x10000     : EDD bounce buffer（每次最多 127 扇区 = 65024 字节）
 
 stage2:
+    mov si, msg_s2
+    call puts
+
     ; E820：BIOS 中断 15h EAX=0xE820 收集物理内存图
     mov di, 0x9000
     xor ebx, ebx
@@ -166,16 +263,12 @@ stage2:
     jz .e820_done
     jmp .e820
 .e820_done:
-
-    ; 'C'
-    mov dx, 0x3F8 + 5
-.wait_c:
-    in al, dx
-    test al, 0x20
-    jz .wait_c
-    mov dx, 0x3F8
-    mov al, 'C'
-    out dx, al
+    mov si, msg_e820
+    call puts
+    movzx eax, bp
+    call putdec
+    mov si, msg_nl
+    call puts
 
     ; E820 → Multiboot mmap 格式到 0x9800
     mov si, 0x9000
@@ -205,16 +298,32 @@ stage2:
     imul eax, 24
     mov [0xA02C], eax          ; mmap_length
     mov dword [0xA030], 0x9800 ; mmap_addr
+    mov si, msg_mb
+    call puts
+    movzx eax, bp
+    call putdec
+    mov si, msg_mb2
+    call puts
 
     ; EDD 支持检查：int13 AH=41h BX=0x55AA → BX=0xAA55
+    mov si, msg_edd
+    call puts
     mov ah, 0x41
     mov bx, 0x55AA
     xor dx, dx
     mov dl, [0x510]
     int 0x13
-    jc fail
+    jc edd_fail
     cmp bx, 0xAA55
-    jne fail
+    jne edd_fail
+    mov si, msg_edd_ok
+    call puts
+    jmp edd_ok
+edd_fail:
+    mov si, msg_edd_bad
+    call puts
+    jmp fail
+edd_ok:
 
     ; DAP @0x500：size=16, count 在 [0x502], off:seg=[0x504]:[0x506], LBA=[0x508]
     mov word [0x500], 16
@@ -226,12 +335,21 @@ stage2:
     ; kernel 大小：镜像尾 4 字节（文件 offset 2044 → 物理 0x83FC）
     mov eax, [0x83FC]
     test eax, eax
-    jz fail
+    jz .ksize_zero
+    mov si, msg_ksize
+    call puts
+    call putdec                  ; eax = 字节数
+    mov si, msg_ksize2
+    call puts
     add eax, 511
     shr eax, 9                  ; 字节数 → 扇区数（向上取整）
     mov ebx, eax                ; 剩余扇区
     cmp ebx, 16384              ; 上限 8 MiB
-    ja fail
+    ja .ksize_big
+    mov eax, ebx
+    call putdec
+    mov si, msg_ksize3
+    call puts
     mov edi, 0x100000           ; 目标物理地址
     mov dword [0x508], 2048     ; 起始 LBA
     cld
@@ -244,9 +362,20 @@ stage2:
     jbe .cnt_ok
     mov ecx, 127
 .cnt_ok:
+    ; 进度：打印本次 LBA（[0x508] 低 32 位）与扇区数
+    mov si, msg_rd
+    call puts
+    mov eax, [0x508]
+    call puthex
+    mov si, msg_rd2
+    call puts
+    mov eax, ecx
+    call putdec
+    mov si, msg_nl
+    call puts
     mov [0x502], cx             ; DAP 扇区数
     call edd_read
-    jc fail
+    jc .read_fail
     add [0x508], ecx            ; DAP LBA += 本次扇区数（64 位）
     adc dword [0x50C], 0
     ; 拷贝 ecx*512 字节：bounce 0x10000 → edi（flat real mode 32 位寻址）
@@ -257,18 +386,31 @@ stage2:
     sub ebx, eax
     jmp .read_loop
 
+.read_fail:
+    mov si, msg_rd_bad
+    call puts
+    mov eax, [0x508]
+    call puthex
+    mov si, msg_nl
+    call puts
+    jmp fail
+
+.ksize_zero:
+    mov si, msg_k0
+    call puts
+    jmp fail
+.ksize_big:
+    mov si, msg_kbig
+    call puts
+    jmp fail
+
 .loaded:
-    ; 'F'：内核读完，准备切保护模式
-    mov dx, 0x3F8 + 5
-.wait_f:
-    in al, dx
-    test al, 0x20
-    jz .wait_f
-    mov dx, 0x3F8
-    mov al, 'F'
-    out dx, al
+    mov si, msg_loaded
+    call puts
 
     ; 保护模式
+    mov si, msg_pm
+    call puts
     cli
     lgdt [gdt_desc]
     mov eax, cr0
@@ -319,14 +461,8 @@ edd_read:
     ret
 
 fail:
-    mov dx, 0x3F8 + 5
-.wait_x2:
-    in al, dx
-    test al, 0x20
-    jz .wait_x2
-    mov dx, 0x3F8
-    mov al, 'X'
-    out dx, al
+    mov si, msg_fail
+    call puts
     cli
 .hang32:
     hlt
@@ -341,15 +477,6 @@ pm_entry:
     mov gs, ax
     mov ss, ax
     mov esp, 0x90000
-    ; 'E'
-    mov dx, 0x3F8 + 5
-.wait_e:
-    in al, dx
-    test al, 0x20
-    jz .wait_e
-    mov dx, 0x3F8
-    mov al, 'E'
-    out dx, al
 
 %ifndef START_ADDR
 %define START_ADDR 0x101000
@@ -373,6 +500,26 @@ gdt_end:
 gdt_desc:
     dw gdt_end - gdt_start - 1
     dd gdt_start
+
+; ================= stage2 字符串 =================
+; （msg_nl / msg_fail / msg_crlf / msg_hexpfx 定义在 stage1 扇区，共用）
+msg_s2:      db "[s2] stage2 start", 13, 10, 0
+msg_e820:    db "[s2] E820 memory regions: ", 0
+msg_mb:      db "[s2] mmap entries: ", 0
+msg_mb2:     db " info@0xA000 mmap@0x9800", 13, 10, 0
+msg_edd:     db "[s2] EDD int13 AH=41h ... ", 0
+msg_edd_ok:  db "ok", 13, 10, 0
+msg_edd_bad: db "FAILED", 13, 10, 0
+msg_ksize:   db "[s2] kernel bytes: ", 0
+msg_ksize2:  db " -> sectors: ", 0
+msg_ksize3:  db " (phys 0x100000)", 13, 10, 0
+msg_rd:      db "  LBA=", 0
+msg_rd2:     db " count=", 0
+msg_rd_bad:  db "[s2] int13 AH=42h failed at LBA=", 0
+msg_k0:      db "[s2] kernel_size=0 (boot.img not patched?)", 13, 10, 0
+msg_kbig:    db "[s2] kernel_size exceeds 8 MiB", 13, 10, 0
+msg_loaded:  db "[s2] kernel loaded -> 0x100000", 13, 10, 0
+msg_pm:      db "[s2] entering PM: eax=0x2BADB002 ebx=0xA000 jmp 0x101000", 13, 10, 0
 
 times 2044-($ - $$) db 0
 dd 0                        ; kernel_size 占位，Makefile 生成镜像时写入

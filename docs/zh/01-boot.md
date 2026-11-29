@@ -80,8 +80,11 @@ GRUB 据此把内核加载到物理 1 MiB 并跳转到 `start`，`%ebx` 为 Mult
 int13 EDD 的 DAP 缓冲区是 16:16 `seg:off`，线性地址上限约
 `0x10FFEF`，无法直接读到 `0x100000`。stage-2 每次读 ≤127 扇区到
 `0x10000` 的 bounce buffer，再用 flat real mode 的 32 位 `rep movsb`
-拷到高位。串口标记：`A` 串口 OK、`B` A20 OK、`C` E820 完成、
-`F` 内核读完、`E` 进保护模式；`X`/`v` 为失败。交接约定
+拷到高位。串口输出为详细文本：`[s1]` stage-1 各行（COM1、A20、盘号、
+stage-2 CHS 读取），`[s2]` stage-2 各行（E820 区域数、mmap 项数、
+EDD 检查、内核字节/扇区数、逐块 `LBA=`/`count=` 进度、加载与
+保护模式交接）。失败时打印描述性 `[s1]`/`[s2]`/`[boot] FAILED`
+后挂起。交接约定
 `eax=0x2BADB002`、`ebx=0xA000`（Multiboot info），随后
 `jmp 0x101000`（`start`）。
 
