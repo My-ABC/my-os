@@ -21,8 +21,9 @@ English | [中文](../zh/11-build-and-test.md)
   `/boot/kernel` (the `myos.raw` image, archival only — booting goes
   through the GRUB ISO or `-kernel` paths, not this file),
   `/boot/shell3.elf`,
-  and `/home/{tetris,snake,guess}.elf` for whichever example ELFs
-  exist under `build/`. An existing image is updated in place and
+  and `/home/{tetris,snake,guess}.elf`, built by the `examples`
+  target (`make examples`, also a `disk` dependency) from
+  `mini-libc/examples/`. An existing image is updated in place and
   stale root-level copies of the same basenames are removed; files
   added by other means are preserved. `make run` depends on
   `iso disk` and attaches the image unconditionally, so the supervisor

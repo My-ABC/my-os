@@ -9,6 +9,10 @@ AS := $(shell if command -v nasm >/dev/null 2>&1; then echo nasm; else echo "nas
 # 检测 ar
 AR := $(shell if command -v i686-elf-ar >/dev/null 2>&1; then echo i686-elf-ar; else echo ar; fi)
 
+# 检测 objcopy / gdb（裸机工具链缺失时回退到宿主 binutils/gdb）
+OBJCOPY := $(shell if command -v i686-elf-objcopy >/dev/null 2>&1; then echo i686-elf-objcopy; else echo objcopy; fi)
+GDB := $(shell if command -v i686-elf-gdb >/dev/null 2>&1; then echo i686-elf-gdb; else echo gdb; fi)
+
 
 INCLUDE_DIRS = include include/arch/x86 include/drivers include/fs include/lib \
 	include/mm include/os include/shell
@@ -122,6 +126,21 @@ $(BUILD_DIR)/mini-libc/%.o: mini-libc/src/%.c
 	mkdir -p $(dir $@)
 	$(CC) $(LIBMYC_CFLAGS) -c $< -o $@
 
+# mini-libc 示例程序：编译为 build/*.elf，供 disk 目标写入 /home。
+# 注意：libmyc 更新后必须重新构建并重新注入磁盘（ABI 变更会让旧 ELF 失效）。
+EXAMPLE_ELFS = $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,tetris snake guess))
+
+examples: libmyc $(EXAMPLE_ELFS)
+
+define EXAMPLE_RULE
+$(BUILD_DIR)/$(1).elf: mini-libc/examples/$(2) $(LIBMYC_A)
+	mkdir -p $(dir $$@)
+	$(CC) $(LIBMYC_CFLAGS) $$< $(LIBMYC_A) -o $$@ -nostdlib -static -no-pie -Wl,-e,_start
+endef
+$(eval $(call EXAMPLE_RULE,tetris,tetris.c))
+$(eval $(call EXAMPLE_RULE,snake,snake.c))
+$(eval $(call EXAMPLE_RULE,guess,guess_number.c))
+
 test:
 	python3 -m unittest discover -s test/python -p 'test_*.py' -v
 
@@ -180,7 +199,7 @@ run-serial: build
 #   /home/*.elf       用户程序（tetris/snake/guess，存在才写入）
 # 镜像不存在才 mkfs 重建；已存在时经 fat32_image.add_disk_layout 原地
 # 更新并清掉根目录的旧版同名副本，保留其它手工添加的文件。
-disk: shell3 $(KERNEL_RAW)
+disk: shell3 examples $(KERNEL_RAW)
 	@if test ! -f "$(DISK)"; then \
 		command -v mkfs.fat >/dev/null 2>&1 || { echo "Error: mkfs.fat is required"; exit 1; }; \
 		truncate -s $(DISK_SIZE) "$(DISK)"; \
@@ -222,13 +241,13 @@ iso: build
 
 debug: build
 	@echo "=== QEMU GDB server started on localhost:1234 ==="
-	@echo "=== In another terminal: i686-elf-gdb myos.bin ==="
+	@echo "=== In another terminal: $(GDB) myos.bin ==="
 	@echo "=== (gdb) target remote localhost:1234 ==="
 	@echo "=== (gdb) b kmain  # set breakpoint ==="
 	qemu-system-i386 -rtc base=utc -kernel $(KERNEL) -serial stdio -S -s -no-reboot -no-shutdown
 
 gdb:
-	i686-elf-gdb -ex "target remote localhost:1234" $(KERNEL)
+	$(GDB) -ex "target remote localhost:1234" $(KERNEL)
 
 run-iso: iso
 	qemu-system-i386 -rtc base=utc -machine q35 -cdrom $(ISO) -serial stdio
@@ -241,7 +260,7 @@ $(BOOTLOADER_BIN): boot/bootloader.asm
 
 $(KERNEL_RAW): build
 	@mkdir -p $(dir $@)
-	i686-elf-objcopy -O binary $(KERNEL) $@
+	$(OBJCOPY) -O binary $(KERNEL) $@
 	@off=$$(nm $(KERNEL) | awk '$$3=="kernel_end"{print $$1}'); \
 	if [ -n "$$off" ]; then \
 		target=$$((0x$$off - 0xc0000000)); \
@@ -290,4 +309,4 @@ clean:
 	rm -rf build $(KERNEL) $(ISO) test/__pycache__ \
 		test/python/__pycache__ test/integration/__pycache__
 
-.PHONY: build libmyc shell3 test test-qemu test-qemu-highmem test-libmyc disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean
+.PHONY: build libmyc shell3 examples test test-qemu test-qemu-highmem test-libmyc disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean
