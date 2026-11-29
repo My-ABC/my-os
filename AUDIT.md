@@ -167,6 +167,17 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 与 P2-5 的全局 fd 表叠加，属于一致性风险。建议：fd 增加 open 时 size/flags 快照或改为真正的文件偏移写路径。
 
+### P2-12 Ring3 shell 内建文件命令不可中断，`cat`/`write`/`cp` 大文件实际卡死 ⬜
+
+用户实测（`make run-disk`，`/boot/kernel` 5.7 MB 与各 `.elf` 均可读）：`cat /boot/kernel` 卡死且 Ctrl+C 无法中断。
+
+机制有两层：
+
+1. **SIGINT 只在 `read_line` 里被消费**。`src/shell/shell_ring3.c:1001` 安装 `signal(SIGINT, on_sigint)`，handler 仅置 `got_sigint` 标志（`:54`），该标志只在 `read_line` 的 `con_getchar` 等待循环中检查（`:295` 一带）。`cmd_cat`/`cmd_write`/`cmd_cp` 等内建命令在**同一 shell3 进程内**执行长循环，全程不轮询 `got_sigint`——Ctrl+C 的 SIGINT 被 handler 吞掉只置标志，命令继续跑，体感"无法中断"（cat 结束后标志可能在下一次读行时才表现为一次 `^C`）。内核态长操作（`fat32_read_file`）期间信号同样只能等 syscall 返回才投递。
+2. **大文件 I/O 被 syscall 放大成实际卡死**。`cmd_cat`（`shell_ring3.c:773`）无内核 `cmd_cat`（`shell.c:476`）那样的 `fat32_stat`+64 KiB 截断保护：`/boot/kernel` 5.7 MB 超 `FAT32_MAX_FILE_SIZE`(1 MiB)，`fat32_read_file` 每次 `fs_read` 都整文件重读（P2-5），~256 次 fs_read × 每次 1 MiB 磁盘读 + kmalloc/memcpy/kfree；输出侧 `fwrite→file_putc_raw` 是**每字符一次 `IO_WRITE` int 0x80**（`mini-libc/src/stdio.c:18`），~1 MiB 二进制刷屏 = 百万次 syscall + VGA cell 渲染。小 `.elf`（30–48 KB）能读完但同样二进制刷屏。`write`/`cp` 走 `fs_write→sysfs_fwrite` 的"读整文件-拼接-写整文件"（P2-5/P2-11），对大目标同样退化。
+
+建议方向：内建长循环命令统一在迭代间检查 `got_sigint`（或抽出 `check_sigint()` 在 fs_read/fs_write/fwrite 边界调用）；`cmd_cat` 对齐内核版 stat+截断提示；中期仍依赖 P2-5 的真偏移读写路径根治 O(n²)。
+
 ---
 
 ## P3（风格/次要健壮性）
@@ -220,7 +231,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 4. **P1-5 FAT32/ATA 重入**：为 kernel shell 与 Ring3 并发 FS 加临界区/缓冲隔离。
 5. **P2-1/P2-3 syscall buffer 与 demand-map**：明确“已提交页”语义，避免栈页误拒与堆 UAF 被掩盖。
 6. ~~**P2-4 页表覆盖**~~ ✅：两函数拒绝覆盖已存在 PTE，`paging_map_page` 拒绝大页 PDE。
-7. **P2-5/P2-11 fd/FS 语义**：fd 随进程回收，readdir/report 截断，read/write 偏移语义。
+7. **P2-5/P2-11 fd/FS 语义**：fd 随进程回收，readdir/report 截断，read/write 偏移语义。**P2-12**：内建长循环命令轮询 `got_sigint` + `cmd_cat` 截断保护（可独立小修）。
 8. **P2-6 FAT32 事务顺序**：delete/move 改为“先提交目录项、后释放簇链”。
 9. **P2-7/P2-8/P2-9/P2-10**：FAT 分配性能、mm 创建失败原子性、VT backing 泄漏、set2 键盘状态。
 10. **P3**：按上表逐项清理；ACPI/RTC 固件解析加固可随后续硬件兼容工作一起做。
