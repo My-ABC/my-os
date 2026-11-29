@@ -40,7 +40,7 @@ unsigned long strtoul(const char *s, char **endptr, int base);
 
 /* ---- PRNG (xorshift32) ---- */
 int  rand(void);            /* [0, RAND_MAX]; RDRAND when available,
-                               else xorshift32 (RDTSC/PID seeded) */
+                               else xorshift32 (RDSEED or TSC/PID seeded) */
 void srand(unsigned seed);  /* forces the deterministic xorshift path */
 #define RAND_MAX 0x7FFFFFFF
 

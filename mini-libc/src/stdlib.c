@@ -255,19 +255,22 @@ long atol(const char *s) { return strtol(s, 0, 10); }
 /* ---- PRNG ----
  *
  * rand() prefers the RDRAND instruction when the CPU exposes it
- * (CPUID.1:ECX bit 30). Otherwise it falls back to xorshift32 seeded
- * once from RDTSC mixed with the PID. Calling srand() forces the
- * deterministic xorshift path so callers can get reproducible
- * sequences; the hardware path cannot be re-enabled afterwards.
+ * (CPUID.1:ECX bit 30). Otherwise it falls back to xorshift32; the
+ * one-time seed prefers RDSEED (CPUID.7.0:EBX bit 18 — the instruction
+ * designed for PRNG seeding) when available, else RDTSC mixed with
+ * the PID. Calling srand() forces the deterministic xorshift path so
+ * callers can get reproducible sequences; the hardware paths cannot
+ * be re-enabled afterwards.
  *
- * RDTSC is usable from Ring 3 because the kernel sets CR4.PAE but
- * never CR4.TSD. RDRAND availability is checked once via CPUID.
+ * RDTSC/RDRAND/RDSEED/CPUID are usable from Ring 3 because the kernel
+ * sets CR4.PAE but never CR4.TSD.
  */
 
 static unsigned rng_state;
 static int rng_fallback_ready;   /* xorshift state seeded */
 static int rng_deterministic;    /* srand() called -> xorshift only */
 static int rng_hw = -1;          /* -1 unknown, 0 no RDRAND, 1 yes */
+static int rng_seed_hw = -1;     /* -1 unknown, 0 no RDSEED, 1 yes */
 
 static int cpu_has_rdrand(void) {
     unsigned a = 1, b, c, d;
@@ -297,6 +300,62 @@ static int hw_rand(unsigned *out) {
     return ok;
 }
 
+static int cpu_has_rdseed(void) {
+    unsigned a, b, c, d;
+    if (rng_seed_hw >= 0)
+        return rng_seed_hw;
+    /* leaf 7 exists only when the max basic leaf >= 7 */
+    __asm__ volatile("cpuid"
+                     : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
+                     : "a"(0), "c"(0));
+    if (a < 7) {
+        rng_seed_hw = 0;
+        return 0;
+    }
+    a = 7; c = 0;
+    __asm__ volatile("cpuid"
+                     : "+a"(a), "=b"(b), "=c"(c), "=d"(d)
+                     : "c"(0));
+    rng_seed_hw = (b & (1u << 18)) ? 1 : 0;   /* EBX.RDSEED */
+    return rng_seed_hw;
+}
+
+static int hw_seed(unsigned *out) {
+    unsigned v;
+    unsigned char ok;
+    __asm__ volatile("rdseed %0\n\tsetc %1"
+                     : "=r"(v), "=q"(ok)
+                     :
+                     : "cc");
+    *out = v;
+    return ok;
+}
+
+static void seed_fallback(void) {
+    unsigned v;
+    /* RDSEED first: it exists precisely to feed PRNG seeds. Retry on
+     * CF=0 (entropy not ready); if it never succeeds, fall through to
+     * the TSC/PID mix. */
+    if (cpu_has_rdseed()) {
+        int tries;
+        for (tries = 0; tries < 1024; ++tries) {
+            if (hw_seed(&v) && v != 0) {
+                rng_state = v;
+                rng_fallback_ready = 1;
+                return;
+            }
+        }
+    }
+    {
+        uint64_t t = rdtsc_read();
+        rng_state = (unsigned)t ^ (unsigned)(t >> 32) ^
+                    (unsigned)getpid() * 2654435761u ^ 0x9E3779B9u;
+        if (rng_state == 0)
+            rng_state = 1;
+        rng_fallback_ready = 1;
+    }
+}
+
 void srand(unsigned seed) {
     rng_deterministic = 1;
     rng_fallback_ready = 1;
@@ -312,15 +371,8 @@ int rand(void) {
         return (int)(v & 0x7FFFFFFFU);   /* [0, RAND_MAX] */
     }
 
-    if (!rng_fallback_ready) {
-        /* first fallback call: mix TSC with PID for cross-process spread */
-        uint64_t t = rdtsc_read();
-        rng_state = (unsigned)t ^ (unsigned)(t >> 32) ^
-                    (unsigned)getpid() * 2654435761u ^ 0x9E3779B9u;
-        if (rng_state == 0)
-            rng_state = 1;
-        rng_fallback_ready = 1;
-    }
+    if (!rng_fallback_ready)
+        seed_fallback();
 
     x = rng_state;
     x ^= x << 13;

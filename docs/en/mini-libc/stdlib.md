@@ -112,7 +112,9 @@ mini-libc header. `malloc` guarantees 8-byte alignment;
   `0x7FFFFFFF`.
 - **Details**: prefers the `RDRAND` instruction when the CPU exposes
   it (CPUID.1:ECX bit 30, checked once); otherwise falls back to
-  xorshift32 seeded once from `RDTSC` mixed with the PID. Calling
+  xorshift32 whose one-time seed prefers `RDSEED` (CPUID.7.0:EBX
+  bit 18, retried while CF=0) and otherwise mixes `RDTSC` with the
+  PID. Calling
   `srand` forces the deterministic xorshift path — the hardware path
   cannot be re-enabled afterwards.
 
