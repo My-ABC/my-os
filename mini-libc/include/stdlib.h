@@ -39,8 +39,9 @@ unsigned long strtoul(const char *s, char **endptr, int base);
 /* double atof/strtod are not provided (no float formatting yet) */
 
 /* ---- PRNG (xorshift32) ---- */
-int  rand(void);            /* [0, RAND_MAX] */
-void srand(unsigned seed);
+int  rand(void);            /* [0, RAND_MAX]; RDRAND when available,
+                               else xorshift32 (RDTSC/PID seeded) */
+void srand(unsigned seed);  /* forces the deterministic xorshift path */
 #define RAND_MAX 0x7FFFFFFF
 
 /* ---- sorting / searching ---- */
