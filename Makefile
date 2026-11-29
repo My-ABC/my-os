@@ -258,9 +258,36 @@ $(BOOT_IMG): $(BOOTLOADER_BIN) $(KERNEL_RAW)
 
 boot-img: $(BOOT_IMG)
 
+# superdisk.img：单盘镜像 = MBR bootloader + 内核 raw(LBA2048) + FAT32 分区(LBA16384)
+# 分区内容即 $(DISK)；内核起来后 fat32_init 扫描分区表挂载它。
+# 内核 raw 区 2048-16383 约 7MiB 上限；stage1 字符串必须避开 sector0 的 446-509。
+SUPERDISK = build/superdisk.img
+SUPERDISK_PART_LBA = 16384
+
+$(SUPERDISK): $(BOOTLOADER_BIN) $(KERNEL_RAW) disk | build
+	@mkdir -p $(dir $@)
+	@sectors=$$(($(shell stat -c%s $(DISK))/512)); \
+	size=$$(( ($(SUPERDISK_PART_LBA) + sectors) * 512 )); \
+	truncate -s $$size $@; \
+	dd if=$(BOOTLOADER_BIN) of=$@ bs=512 conv=notrunc; \
+	python3 -c "import struct,os; \
+f=open('$@','r+b'); \
+f.seek(2044); f.write(struct.pack('<I', os.path.getsize('$(KERNEL_RAW)'))); \
+f.seek(446); \
+f.write(bytes([0x80,0xFF,0xFF,0xFF,0x0C,0xFF,0xFF,0xFF]) + struct.pack('<II', $(SUPERDISK_PART_LBA), $$sectors)); \
+f.write(b'\0'*48); f.close()"; \
+	dd if=$(KERNEL_RAW) of=$@ bs=512 seek=2048 conv=notrunc; \
+	dd if=$(DISK) of=$@ bs=512 seek=$(SUPERDISK_PART_LBA) conv=notrunc; \
+	echo "superdisk.img ready: MBR + kernel@LBA2048 + FAT32@LBA$(SUPERDISK_PART_LBA) ($$sectors sectors)"
+
+superdisk: $(SUPERDISK)
+
+run-superdisk: $(SUPERDISK)
+	qemu-system-i386 -rtc base=utc -drive file=$(SUPERDISK),format=raw,if=ide -serial stdio
+
 # 清理
 clean:
 	rm -rf build $(KERNEL) $(ISO) test/__pycache__ \
 		test/python/__pycache__ test/integration/__pycache__
 
-.PHONY: build libmyc shell3 test test-qemu test-qemu-highmem test-libmyc disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img debug clean
+.PHONY: build libmyc shell3 test test-qemu test-qemu-highmem test-libmyc disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean

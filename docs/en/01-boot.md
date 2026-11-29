@@ -102,3 +102,20 @@ descriptive `[s1]`/`[s2]`/`[boot] FAILED` line and halt. The handoff contract is
 > (`AH=41h/42h` fail), and QEMU floppy images max out at 2.88 MiB while
 > the kernel raw binary is >5 MiB. The bootloader therefore targets the
 > hard-disk MBR path only.
+
+## Single-disk image (`make superdisk`)
+
+`make superdisk` builds `build/superdisk.img`, one raw image combining
+boot code, kernel, and filesystem — booted the same way as `boot.img`:
+
+- Sector 0: same MBR bootloader, plus a partition-table entry patched in
+  at file offset 446. Stage-1 code/strings must therefore end before
+  offset 446 — an `%if` assert in `bootloader.asm` enforces this.
+- LBA 2048: kernel raw binary (unchanged contract).
+- LBA 16384: a FAT32 partition whose contents are exactly `disk.img`
+  (`type 0x0C`, size = disk sectors). The kernel's `fat32_init` partition
+  scan finds it and mounts `/boot` + `/home` as usual.
+
+`make run-superdisk` boots it. Kernel raw occupies LBA 2048–16383
+(~7 MiB budget); if the kernel outgrows that, raise
+`SUPERDISK_PART_LBA` in the Makefile.

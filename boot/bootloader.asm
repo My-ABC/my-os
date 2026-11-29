@@ -110,7 +110,7 @@ normalized:
     jmp stage2
 
 .load_fail:
-    mov si, msg_ld2_bad
+    mov si, msg_fail
     call puts
     jmp .hang
 
@@ -218,17 +218,23 @@ putdec:                         ; eax -> 十进制（无前导零）
     ret
 
 ; ================= stage1 字符串 =================
+;
+; 硬约束：sector0 偏移 446-509 是 MBR 分区表（superdisk.img 需要），
+; 本区所有字符串必须在偏移 446 之前结束——下方 %if 断言强制。
+; msg_ld2_ok 定义在 stage2 字符串区（打印时 stage2 已加载，物理地址有效）。
 msg_s1_ok:   db "[s1] COM1 ok", 13, 10, 0
 msg_a20:     db "[s1] A20 on", 13, 10, 0
-msg_a20_bad: db "[s1] A20 disabled", 13, 10, 0
-msg_drive:   db "[s1] boot drive DL=", 0
-msg_ld2:     db "[s1] CHS read LBA1-3 -> 0x7E00", 13, 10, 0
-msg_ld2_ok:  db "[s1] stage2 ok", 13, 10, 0
-msg_ld2_bad: db "[s1] CHS read failed", 13, 10, 0
+msg_a20_bad: db "[s1] A20 off", 13, 10, 0
+msg_drive:   db "[s1] DL=", 0
+msg_ld2:     db "[s1] CHS LBA1-3", 13, 10, 0
 msg_fail:    db "[boot] FAILED", 13, 10, 0
-msg_nl:      db 13, 10, 0
+msg_nl:
 msg_crlf:    db 13, 10, 0
 msg_hexpfx:  db "0x", 0
+
+%if ($ - $$) > 446
+%error "stage1 data crosses MBR partition-table area (446-509)"
+%endif
 
 times 510-($ - $$) db 0
 dw 0xAA55
@@ -507,8 +513,10 @@ gdt_desc:
     dd gdt_start
 
 ; ================= stage2 字符串 =================
-; （msg_nl / msg_fail / msg_crlf / msg_hexpfx 定义在 stage1 扇区，共用）
+; （msg_nl / msg_fail / msg_crlf / msg_hexpfx 定义在 stage1 扇区，共用；
+;   msg_ld2_ok 也在此——stage1 在 stage2 加载完成后才打印它）
 msg_s2:      db "[s2] stage2 start", 13, 10, 0
+msg_ld2_ok:  db "[s1] stage2 ok", 13, 10, 0
 msg_e820:    db "[s2] E820 memory regions: ", 0
 msg_mb:      db "[s2] mmap entries: ", 0
 msg_mb2:     db " info@0xA000 mmap@0x9800", 13, 10, 0

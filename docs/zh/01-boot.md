@@ -91,3 +91,19 @@ EDD 检查、内核字节/扇区数、逐块 `LBA=`/`count=` 进度、加载与
 > 软盘引导不可行：SeaBIOS 软盘 int13 无 EDD（`AH=41h/42h` 失败），
 > 且 QEMU 软盘镜像上限 2.88 MiB，小于 >5 MiB 的内核 raw。
 > bootloader 只支持硬盘 MBR 路径。
+
+## 单盘镜像（`make superdisk`）
+
+`make superdisk` 生成 `build/superdisk.img`，把引导代码、内核和
+文件系统合进同一块盘，引导方式与 `boot.img` 相同：
+
+- 扇区 0：同一个 MBR bootloader，文件偏移 446 处 patch 进一个分区表
+  项。stage-1 代码/字符串因此必须在偏移 446 之前结束——
+  `bootloader.asm` 里的 `%if` 断言强制。
+- LBA 2048：内核 raw binary（约定不变）。
+- LBA 16384：FAT32 分区，内容即 `disk.img`（`type 0x0C`，大小 =
+  disk 扇区数）。内核 `fat32_init` 的分区扫描找到它，照常挂载
+  `/boot` + `/home`。
+
+`make run-superdisk` 直接引导。内核 raw 占 LBA 2048–16383
+（约 7 MiB 上限）；超出时调大 Makefile 里的 `SUPERDISK_PART_LBA`。
