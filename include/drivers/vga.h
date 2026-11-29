@@ -55,6 +55,10 @@ uint16_t vga_columns(void);
 
 uint16_t vga_rows(void);
 
+/* Show/hide the hardware cursor for the caller's terminal. Text mode
+ * toggles CRTC reg 0x0A bit5; VBE mode stops/starts cursor drawing. */
+void vga_set_cursor_visible(int visible);
+
 /* Called by vt.c after a terminal switch (text mode only): resync the
  * hardware cursor registers with the newly visible terminal. */
 void vga_console_switched(void);

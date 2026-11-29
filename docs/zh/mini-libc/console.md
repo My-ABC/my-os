@@ -32,6 +32,15 @@
 - **详细说明**：封装 `IO_CURSOR_SET`；坐标是字符单元格，不是
   像素。
 
+## `int con_cursor_hide(void)` / `int con_cursor_show(void)`
+
+- **参数**：无。
+- **返回值**：成功返回 `0`，失败返回 `< 0`。
+- **详细说明**：分别封装 `IO_CURSOR_HIDE`/`IO_CURSOR_SHOW`。VGA
+  文本模式下切换 CRTC 光标禁用位（保留 BIOS 光标形状）；VBE 模式
+  下停止/恢复光标绘制与闪烁。状态按终端独立——在一个 vt 上隐藏
+  不影响其他 vt。典型用途：游戏和全屏 UI 在运行期间隐藏光标。
+
 ## `int con_size(uint16_t *rows, uint16_t *cols)`
 
 - **参数**：`rows`、`cols` — 输出参数，接收控制台尺寸（字符

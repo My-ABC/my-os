@@ -37,6 +37,17 @@ need cursor control or raw key input.
 - **Details**: Wraps `IO_CURSOR_SET`; coordinates are in character
   cells, not pixels.
 
+## `int con_cursor_hide(void)` / `int con_cursor_show(void)`
+
+- **Parameters**: none.
+- **Returns**: `0` on success, `<0` on error.
+- **Details**: Wraps `IO_CURSOR_HIDE`/`IO_CURSOR_SHOW`. In VGA text
+  mode this toggles the CRTC cursor-disable bit (the BIOS cursor shape
+  is preserved); in VBE mode it stops/starts cursor drawing and
+  blinking. Per-terminal state — hiding on one vt does not affect
+  others. Typical use: games and full-screen UIs hide the cursor for
+  the duration of play.
+
 ## `int con_size(uint16_t *rows, uint16_t *cols)`
 
 - **Parameters**: `rows`, `cols` — out-params receiving the console

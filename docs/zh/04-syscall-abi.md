@@ -24,7 +24,7 @@ English: [English version](../en/04-syscall-abi.md)
 
 | 大类 | 名称 | 子操作 |
 |------|------|--------|
-| 1 | `SYS_IO` | `IO_WRITE`(1)、`IO_GETCHAR`(2)、`IO_READ`(3)、`IO_CLEAR`(4)、`IO_CURSOR_GET`(5)、`IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8) |
+| 1 | `SYS_IO` | `IO_WRITE`(1)、`IO_GETCHAR`(2)、`IO_READ`(3)、`IO_CLEAR`(4)、`IO_CURSOR_GET`(5)、`IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10) |
 | 2 | `SYS_TIME` | `TIME_GET`(1)、`TIME_TO`(2)、`TIME_SLEEP`(3) |
 | 3 | `SYS_MEMORY` | `MEMORY_MALLOC`(1)、`MEMORY_CALLOC`(2)、`MEMORY_REALLOC`(3)、`MEMORY_FREE`(4) |
 | 4 | `SYS_POWER` | `PWR_SHUTDOWN`(1)、`PWR_REBOOT`(2) |
@@ -43,6 +43,8 @@ English: [English version](../en/04-syscall-abi.md)
 | 4 | `IO_CLEAR` | 无 | 0 | 清屏（`vga_clear`）。 |
 | 5 | `IO_CURSOR_GET` | 无 | `(row << 16) \| col` | 经 `vga_get_cursor` 返回当前光标位置。 |
 | 6 | `IO_CURSOR_SET` | `ecx` = 行，`edx` = 列 | 0 | 经 `vga_set_cursor` 移动光标（VGA 文本与 VBE 模式均可用）。 |
+| 9 | `IO_CURSOR_HIDE` | 无 | 0 | 经 `vga_set_cursor_visible(0)` 隐藏调用者所属终端的光标。VGA 文本模式置 CRTC 光标禁用位（寄存器 0x0A bit5，保留 BIOS 光标形状）；VBE 模式停止光标绘制与闪烁。状态按 vt 独立。 |
+| 10 | `IO_CURSOR_SHOW` | 无 | 0 | 经 `vga_set_cursor_visible(1)` 恢复光标显示。 |
 
 ## `SYS_TIME`（2）
 

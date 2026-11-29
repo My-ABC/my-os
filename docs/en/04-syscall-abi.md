@@ -24,7 +24,7 @@ Definitions live in `include/os/syscall.h`, implementation in `src/os/syscall.c`
 
 | Class | Name | Sub-operations |
 |-------|------|----------------|
-| 1 | `SYS_IO` | `IO_WRITE`(1), `IO_GETCHAR`(2), `IO_READ`(3), `IO_CLEAR`(4), `IO_CURSOR_GET`(5), `IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8) |
+| 1 | `SYS_IO` | `IO_WRITE`(1), `IO_GETCHAR`(2), `IO_READ`(3), `IO_CLEAR`(4), `IO_CURSOR_GET`(5), `IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10) |
 | 2 | `SYS_TIME` | `TIME_GET`(1), `TIME_TO`(2), `TIME_SLEEP`(3) |
 | 3 | `SYS_MEMORY` | `MEMORY_MALLOC`(1), `MEMORY_CALLOC`(2), `MEMORY_REALLOC`(3), `MEMORY_FREE`(4) |
 | 4 | `SYS_POWER` | `PWR_SHUTDOWN`(1), `PWR_REBOOT`(2) |
@@ -43,6 +43,8 @@ Definitions live in `include/os/syscall.h`, implementation in `src/os/syscall.c`
 | 4 | `IO_CLEAR` | none | 0 | Clears the screen (`vga_clear`). |
 | 5 | `IO_CURSOR_GET` | none | `(row << 16) \| col` | Returns the current cursor position via `vga_get_cursor`. |
 | 6 | `IO_CURSOR_SET` | `ecx` = row, `edx` = col | 0 | Moves the cursor via `vga_set_cursor` (works in both VGA text and VBE modes). |
+| 9 | `IO_CURSOR_HIDE` | none | 0 | Hides the cursor for the caller's terminal via `vga_set_cursor_visible(0)`. VGA text mode sets the CRTC cursor-disable bit (reg 0x0A bit5, BIOS shape preserved); VBE mode stops cursor drawing and blinking. Per-vt state. |
+| 10 | `IO_CURSOR_SHOW` | none | 0 | Shows the cursor again via `vga_set_cursor_visible(1)`. |
 
 ## `SYS_TIME` (2)
 

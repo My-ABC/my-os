@@ -23,6 +23,8 @@
 #define IO_CURSOR_SET  6
 #define IO_CONSOLE_INFO 7
 #define IO_GETCHAR_NB  8
+#define IO_CURSOR_HIDE 9
+#define IO_CURSOR_SHOW 10
 
 /* SYS_TIME sub-operations */
 #define TIME_GET    1

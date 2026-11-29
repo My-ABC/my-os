@@ -49,7 +49,7 @@ test/mini-libc/run_tests.py`).
 | `include/unistd.h` `sys/types.h` | Process/fd/path API: `_exit`/`getpid`/`getppid`/`sched_yield`/`fork`/`execve`, `read`/`write`/`close`, `unlink`/`rmdir`/`chdir`/`getcwd`/`access`/`lseek`; unsupported calls return `ENOSYS` |
 | `include/assert.h` | `assert(e)` — prints expr/file/func/line to stdout then `abort()`; compiled out under `NDEBUG` |
 | `include/signal.h` | `signal`/`kill`/`raise`, `sig_t`, `SIGINT`/`SIGKILL`, `SIG_DFL`/`SIG_IGN` over `SYS_SIG` (SIGINT catchable, SIGKILL fatal; no mask API) |
-| `include/console.h` | `con_getchar`/`con_clear`/`con_cursor_get`/`con_cursor_set` over `SYS_IO` (line-editing primitives) |
+| `include/console.h` | `con_getchar`/`con_clear`/`con_cursor_get`/`con_cursor_set`/`con_cursor_hide`/`con_cursor_show` over `SYS_IO` (line-editing primitives; hide/show works in VGA text and VBE) |
 | `include/power.h` | `power_shutdown`/`power_reboot` over `SYS_POWER` (ACPI S5 off / reset; do not return on success) |
 | `include/process.h` | `proc_list`/`proc_set_foreground`/`proc_foreground` over `SYS_PROCESS` (`PROC_LIST`/`PROC_SET_FG`) |
 | `include/inttypes.h` | `PRId*`/`PRIi*`/`PRIo*`/`PRIu*`/`PRIx*`/`PRIX*` + `SCN*` length macros, `imaxabs`/`imaxdiv`/`strtoimax`/`strtoumax` (`intmax_t`=int on LP32) |
