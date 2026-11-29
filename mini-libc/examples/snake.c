@@ -47,14 +47,33 @@ static void place_food(void) {
     }
 }
 
+/* 墙：row 0 / H+1 横墙，col 0 / W+1 竖墙；游戏区显示在 col 1..W。
+ * 逻辑上仍是穿墙 wrap（nx/ny 取模），墙只是视觉边界。 */
+static void draw_walls(void) {
+    int i;
+    for (i = 0; i <= W + 1; ++i) {
+        con_cursor_set(0, (uint16_t)i);      putchar('-');
+        con_cursor_set((uint16_t)(H + 1), (uint16_t)i); putchar('-');
+    }
+    for (i = 1; i <= H; ++i) {
+        con_cursor_set((uint16_t)i, 0);      putchar('|');
+        con_cursor_set((uint16_t)i, (uint16_t)(W + 1)); putchar('|');
+    }
+    con_cursor_set(0, 0);              putchar('+');
+    con_cursor_set(0, (uint16_t)(W + 1)); putchar('+');
+    con_cursor_set((uint16_t)(H + 1), 0);              putchar('+');
+    con_cursor_set((uint16_t)(H + 1), (uint16_t)(W + 1)); putchar('+');
+}
+
 static void draw(void) {
     int i;
     con_clear();
+    draw_walls();
     for (i = 0; i < len; ++i) {
-        con_cursor_set((uint16_t)sy[i] + 1, (uint16_t)sx[i]);
+        con_cursor_set((uint16_t)sy[i] + 1, (uint16_t)(sx[i] + 1));
         putchar(i == 0 ? '@' : '#');
     }
-    con_cursor_set((uint16_t)fy + 1, (uint16_t)fx);
+    con_cursor_set((uint16_t)fy + 1, (uint16_t)(fx + 1));
     putchar('o');
     con_cursor_set(H + 2, 0);
     printf("score=%d  WASD move, Ctrl+C quit\n", score);
