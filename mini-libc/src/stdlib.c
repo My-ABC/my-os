@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <ctype.h>
 #include <string.h>
+#include <unistd.h>
 #include "sys/syscall.h"
 
 static void run_atexit_handlers(void);
@@ -251,16 +252,77 @@ unsigned long strtoul(const char *s, char **endptr, int base) {
 int atoi(const char *s) { return (int)strtol(s, 0, 10); }
 long atol(const char *s) { return strtol(s, 0, 10); }
 
-/* ---- PRNG: xorshift32 ---- */
+/* ---- PRNG ----
+ *
+ * rand() prefers the RDRAND instruction when the CPU exposes it
+ * (CPUID.1:ECX bit 30). Otherwise it falls back to xorshift32 seeded
+ * once from RDTSC mixed with the PID. Calling srand() forces the
+ * deterministic xorshift path so callers can get reproducible
+ * sequences; the hardware path cannot be re-enabled afterwards.
+ *
+ * RDTSC is usable from Ring 3 because the kernel sets CR4.PAE but
+ * never CR4.TSD. RDRAND availability is checked once via CPUID.
+ */
 
-static unsigned rng_state = 1;
+static unsigned rng_state;
+static int rng_fallback_ready;   /* xorshift state seeded */
+static int rng_deterministic;    /* srand() called -> xorshift only */
+static int rng_hw = -1;          /* -1 unknown, 0 no RDRAND, 1 yes */
+
+static int cpu_has_rdrand(void) {
+    unsigned a = 1, b, c, d;
+    if (rng_hw >= 0)
+        return rng_hw;
+    __asm__ volatile("cpuid"
+                     : "+a"(a), "=b"(b), "=c"(c), "=d"(d)
+                     : "c"(0));
+    rng_hw = (c & (1u << 30)) ? 1 : 0;
+    return rng_hw;
+}
+
+static uint64_t rdtsc_read(void) {
+    uint32_t lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static int hw_rand(unsigned *out) {
+    unsigned v;
+    unsigned char ok;
+    __asm__ volatile("rdrand %0\n\tsetc %1"
+                     : "=r"(v), "=q"(ok)
+                     :
+                     : "cc");
+    *out = v;
+    return ok;
+}
 
 void srand(unsigned seed) {
+    rng_deterministic = 1;
+    rng_fallback_ready = 1;
     rng_state = seed ? seed : 1;
 }
 
 int rand(void) {
-    unsigned x = rng_state;
+    unsigned x, v;
+
+    if (!rng_deterministic && cpu_has_rdrand()) {
+        do {
+        } while (!hw_rand(&v));    /* CF=0 means retry */
+        return (int)(v & 0x7FFFFFFFU);   /* [0, RAND_MAX] */
+    }
+
+    if (!rng_fallback_ready) {
+        /* first fallback call: mix TSC with PID for cross-process spread */
+        uint64_t t = rdtsc_read();
+        rng_state = (unsigned)t ^ (unsigned)(t >> 32) ^
+                    (unsigned)getpid() * 2654435761u ^ 0x9E3779B9u;
+        if (rng_state == 0)
+            rng_state = 1;
+        rng_fallback_ready = 1;
+    }
+
+    x = rng_state;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;

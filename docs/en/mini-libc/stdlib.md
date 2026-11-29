@@ -110,8 +110,11 @@ mini-libc header. `malloc` guarantees 8-byte alignment;
 - **Parameters**: `seed` — PRNG seed.
 - **Returns**: `rand` returns `[0, RAND_MAX]`; `RAND_MAX` is
   `0x7FFFFFFF`.
-- **Details**: xorshift32 generator with a fixed default seed until
-  `srand` is called.
+- **Details**: prefers the `RDRAND` instruction when the CPU exposes
+  it (CPUID.1:ECX bit 30, checked once); otherwise falls back to
+  xorshift32 seeded once from `RDTSC` mixed with the PID. Calling
+  `srand` forces the deterministic xorshift path — the hardware path
+  cannot be re-enabled afterwards.
 
 ## Sorting and searching
 
