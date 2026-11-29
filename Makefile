@@ -40,7 +40,7 @@ LDFLAGS = -m elf_i386 -T linker.ld -nostdlib
 
 # 自动查找所有 .c 和 .asm 文件
 C_SRCS = $(filter-out src/shell/shell_ring3.c,$(shell find src -type f -name '*.c' -print))
-ASM_SRCS = $(filter-out boot/gdt.asm boot/paging.asm,$(wildcard boot/*.asm))
+ASM_SRCS = $(filter-out boot/gdt.asm boot/paging.asm boot/bootloader.asm,$(wildcard boot/*.asm))
 
 # 自动生成目标文件列表
 C_OBJS = $(patsubst src/%.c, $(BUILD_DIR)/%.o, $(C_SRCS))
@@ -55,6 +55,15 @@ KERNEL = myos.bin
 QEMU ?= qemu-system-i386
 DISK ?= disk.img
 DISK_SIZE ?= 64M
+NASM ?= nasm
+
+# 硬盘引导镜像：扇区0-3 为两级 bootloader（MBR），LBA2048 起为内核 raw。
+# 内核大小（字节）patch 进 bootloader.bin 尾 4 字节（文件 offset 2044）。
+# 注：软盘路径不可行——SeaBIOS 软盘 int13 无 EDD（AH=41h/42h），且
+# QEMU 软盘最大 2.88MB，装不下 >5MB 的内核 raw。
+BOOTLOADER_BIN = build/bootloader.bin
+KERNEL_RAW = build/myos.raw
+BOOT_IMG = build/boot.img
 
 # mini-libc 用户态库：编译为静态归档 build/libmyc.a
 LIBMYC_CFLAGS = -m32 -std=c11 -ffreestanding -fno-pie -fno-stack-protector -O2 \
@@ -224,9 +233,34 @@ gdb:
 run-iso: iso
 	qemu-system-i386 -rtc base=utc -machine q35 -cdrom $(ISO) -serial stdio
 
+# 硬盘引导路径：nasm 汇编两级 bootloader，objcopy 出内核 flat binary，
+# 组装 boot.img（MBR + kernel_size patch + 16MiB 填充 + 内核 @ LBA2048）。
+$(BOOTLOADER_BIN): boot/bootloader.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f bin -o $@ $<
+
+$(KERNEL_RAW): build
+	@mkdir -p $(dir $@)
+	i686-elf-objcopy -O binary $(KERNEL) $@
+	@off=$$(nm $(KERNEL) | awk '$$3=="kernel_end"{print $$1}'); \
+	if [ -n "$$off" ]; then \
+		target=$$((0x$$off - 0xc0000000)); \
+		size=$$(stat -c%s $@); \
+		if [ $$target -gt $$size ]; then truncate -s $$target $@; fi; \
+	fi
+
+$(BOOT_IMG): $(BOOTLOADER_BIN) $(KERNEL_RAW)
+	@mkdir -p $(dir $@)
+	truncate -s 16777216 $@
+	dd if=$(BOOTLOADER_BIN) of=$@ conv=notrunc
+	python3 -c "import struct,os; f=open('$@','r+b'); f.seek(2044); f.write(struct.pack('<I', os.path.getsize('$(KERNEL_RAW)'))); f.close()"
+	dd if=$(KERNEL_RAW) of=$@ bs=512 seek=2048 conv=notrunc
+
+boot-img: $(BOOT_IMG)
+
 # 清理
 clean:
 	rm -rf build $(KERNEL) $(ISO) test/__pycache__ \
 		test/python/__pycache__ test/integration/__pycache__
 
-.PHONY: build libmyc shell3 test test-qemu test-qemu-highmem test-libmyc disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso debug clean
+.PHONY: build libmyc shell3 test test-qemu test-qemu-highmem test-libmyc disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img debug clean
