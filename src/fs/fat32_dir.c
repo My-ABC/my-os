@@ -1,6 +1,7 @@
 #include "fat32.h"
 #include "fat32_int.h"
 #include "string.h"
+#include "fs_lock.h"
 
 
 int find_entry_in_cluster_chain(uint32_t cluster, const uint8_t name[11],
@@ -274,7 +275,7 @@ uint32_t resolve_directory(const char *path) {
 }
 
 
-int fat32_list_directory(const char *path, fat32_list_callback_t callback) {
+static int fat32_list_directory_impl(const char *path, fat32_list_callback_t callback) {
     if (!g_fs.mounted) return -1;
     uint32_t cluster = resolve_directory(path);
     if (cluster < 2U) return -1;
@@ -309,6 +310,15 @@ int fat32_list_directory(const char *path, fat32_list_callback_t callback) {
     }
     return 0;
 }
+int fat32_list_directory(const char *path, fat32_list_callback_t callback) {
+    int result;
+    fs_lock_enter();
+    result = fat32_list_directory_impl(path, callback);
+    fs_lock_leave();
+    return result;
+}
+
+
 
 
 int directory_chain_contains(uint32_t start_cluster, uint32_t target) {
@@ -475,7 +485,7 @@ static int fat32_remove_directory_internal(const char *path, int recursive) {
 }
 
 
-int fat32_make_directory(const char *path) {
+static int fat32_make_directory_impl(const char *path) {
     if (!g_fs.mounted) return -1;
     char parent[128], name[128];
     if (split_path(path, parent, sizeof(parent), name, sizeof(name)) != 0) return -1;
@@ -540,14 +550,41 @@ int fat32_make_directory(const char *path) {
     }
     return 0;
 }
+int fat32_make_directory(const char *path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_make_directory_impl(path);
+    fs_lock_leave();
+    return result;
+}
 
 
-int fat32_remove_directory(const char *path) {
+
+
+static int fat32_remove_directory_impl(const char *path) {
     return fat32_remove_directory_internal(path, 0);
 }
+int fat32_remove_directory(const char *path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_remove_directory_impl(path);
+    fs_lock_leave();
+    return result;
+}
 
 
-int fat32_remove_directory_recursive(const char *path) {
+
+
+static int fat32_remove_directory_recursive_impl(const char *path) {
     return fat32_remove_directory_internal(path, 1);
 }
+int fat32_remove_directory_recursive(const char *path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_remove_directory_recursive_impl(path);
+    fs_lock_leave();
+    return result;
+}
+
+
 

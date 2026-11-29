@@ -2,9 +2,10 @@
 #include "fat32_int.h"
 #include "string.h"
 #include "heap.h"
+#include "fs_lock.h"
 
 
-int fat32_read_file(const char *path, void *buffer, uint32_t buffer_size,
+static int fat32_read_file_impl(const char *path, void *buffer, uint32_t buffer_size,
                     uint32_t *size) {
     if (!g_fs.mounted || path == 0 || buffer == 0 || size == 0) return -1;
     *size = 0U;
@@ -49,9 +50,19 @@ int fat32_read_file(const char *path, void *buffer, uint32_t buffer_size,
     *size = offset;
     return offset == file_size || offset == buffer_size ? 0 : -1;
 }
+int fat32_read_file(const char *path, void *buffer, uint32_t buffer_size,
+                    uint32_t *size) {
+    int result;
+    fs_lock_enter();
+    result = fat32_read_file_impl(path, buffer, buffer_size, size);
+    fs_lock_leave();
+    return result;
+}
 
 
-int fat32_write_file(const char *path, const void *buffer, uint32_t size) {
+
+
+static int fat32_write_file_impl(const char *path, const void *buffer, uint32_t size) {
     if (!g_fs.mounted || path == 0 || (size != 0U && buffer == 0)) return -1;
     if (size > FAT32_MAX_FILE_SIZE) return -1;
     char parent[128], name[128];
@@ -129,9 +140,18 @@ int fat32_write_file(const char *path, const void *buffer, uint32_t size) {
     if (old_cluster >= 2U) (void)free_cluster_chain(old_cluster);
     return 0;
 }
+int fat32_write_file(const char *path, const void *buffer, uint32_t size) {
+    int result;
+    fs_lock_enter();
+    result = fat32_write_file_impl(path, buffer, size);
+    fs_lock_leave();
+    return result;
+}
 
 
-int fat32_copy_file(const char *src_path, const char *dst_path) {
+
+
+static int fat32_copy_file_impl(const char *src_path, const char *dst_path) {
     if (!g_fs.mounted || src_path == 0 || dst_path == 0) return -1;
     uint8_t *buffer = (uint8_t *)kmalloc(FAT32_MAX_FILE_SIZE);
     if (buffer == 0) return -1;
@@ -141,9 +161,18 @@ int fat32_copy_file(const char *src_path, const char *dst_path) {
     kfree(buffer);
     return result;
 }
+int fat32_copy_file(const char *src_path, const char *dst_path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_copy_file_impl(src_path, dst_path);
+    fs_lock_leave();
+    return result;
+}
 
 
-int fat32_is_directory(const char *path) {
+
+
+static int fat32_is_directory_impl(const char *path) {
     if (!g_fs.mounted || path == 0) return -1;
     char parent[128], name[128];
     if (split_path(path, parent, sizeof(parent), name, sizeof(name)) != 0) {
@@ -157,6 +186,15 @@ int fat32_is_directory(const char *path) {
     }
     return (entry[11] & FAT32_ATTR_DIRECTORY) != 0U ? 1 : 0;
 }
+int fat32_is_directory(const char *path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_is_directory_impl(path);
+    fs_lock_leave();
+    return result;
+}
+
+
 
 
 static void delete_entry_by_name(uint32_t dir_cluster, const char *name) {
@@ -171,7 +209,7 @@ static void delete_entry_by_name(uint32_t dir_cluster, const char *name) {
 }
 
 
-int fat32_path_within(const char *ancestor, const char *path) {
+static int fat32_path_within_impl(const char *ancestor, const char *path) {
     if (!g_fs.mounted || ancestor == 0 || path == 0) return -1;
     char ancestor_parent[128], ancestor_name[128];
     char path_parent[128], path_name[128];
@@ -203,9 +241,18 @@ int fat32_path_within(const char *ancestor, const char *path) {
     }
     return directory_chain_contains(start, ancestor_cluster);
 }
+int fat32_path_within(const char *ancestor, const char *path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_path_within_impl(ancestor, path);
+    fs_lock_leave();
+    return result;
+}
 
 
-int fat32_move(const char *src_path, const char *dst_path) {
+
+
+static int fat32_move_impl(const char *src_path, const char *dst_path) {
     if (!g_fs.mounted || src_path == 0 || dst_path == 0) return -1;
     char src_parent[128], src_name[128];
     char dst_parent[128], dst_name[128];
@@ -275,9 +322,18 @@ int fat32_move(const char *src_path, const char *dst_path) {
     }
     return 0;
 }
+int fat32_move(const char *src_path, const char *dst_path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_move_impl(src_path, dst_path);
+    fs_lock_leave();
+    return result;
+}
 
 
-int fat32_delete_file(const char *path) {
+
+
+static int fat32_delete_file_impl(const char *path) {
     if (!g_fs.mounted) return -1;
     char parent[128], name[128];
     if (split_path(path, parent, sizeof(parent), name, sizeof(name)) != 0) return -1;
@@ -294,27 +350,54 @@ int fat32_delete_file(const char *path) {
     if (free_cluster_chain(cluster) != 0) return -1;
     return mark_entry_and_lfn_deleted(&location, lfn_locations, lfn_count);
 }
+int fat32_delete_file(const char *path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_delete_file_impl(path);
+    fs_lock_leave();
+    return result;
+}
+
+
 
 
 static char g_cwd[128] = "/";
 
-int fat32_get_cwd(char *buf, uint32_t size) {
+static int fat32_get_cwd_impl(char *buf, uint32_t size) {
     if (buf == 0 || size == 0U) return -1;
     uint32_t length = strlen(g_cwd);
     if (length + 1U > size) return -1;
     memcpy(buf, g_cwd, length + 1U);
     return (int)length;
 }
+int fat32_get_cwd(char *buf, uint32_t size) {
+    int result;
+    fs_lock_enter();
+    result = fat32_get_cwd_impl(buf, size);
+    fs_lock_leave();
+    return result;
+}
 
-int fat32_set_cwd(const char *path) {
+
+
+static int fat32_set_cwd_impl(const char *path) {
     if (path == 0) return -1;
     uint32_t length = strlen(path);
     if (length == 0U || length >= sizeof(g_cwd) || path[0] != '/') return -1;
     memcpy(g_cwd, path, length + 1U);
     return 0;
 }
+int fat32_set_cwd(const char *path) {
+    int result;
+    fs_lock_enter();
+    result = fat32_set_cwd_impl(path);
+    fs_lock_leave();
+    return result;
+}
 
-int fat32_resolve_path(const char *input, char *output, uint32_t size) {
+
+
+static int fat32_resolve_path_impl(const char *input, char *output, uint32_t size) {
     char combined[256];
     const char *path = input != 0 ? input : "";
     uint32_t length;
@@ -370,8 +453,17 @@ int fat32_resolve_path(const char *input, char *output, uint32_t size) {
     output[output_length] = '\0';
     return 0;
 }
+int fat32_resolve_path(const char *input, char *output, uint32_t size) {
+    int result;
+    fs_lock_enter();
+    result = fat32_resolve_path_impl(input, output, size);
+    fs_lock_leave();
+    return result;
+}
 
-int fat32_stat(const char *path, uint32_t *size, int *is_dir) {
+
+
+static int fat32_stat_impl(const char *path, uint32_t *size, int *is_dir) {
     if (!g_fs.mounted || path == 0 || size == 0 || is_dir == 0) return -1;
     char parent[128], name[128];
     if (split_path(path, parent, sizeof(parent), name, sizeof(name)) != 0) {
@@ -387,4 +479,13 @@ int fat32_stat(const char *path, uint32_t *size, int *is_dir) {
     *size = *is_dir ? 0U : le32(entry + 28);
     return 0;
 }
+int fat32_stat(const char *path, uint32_t *size, int *is_dir) {
+    int result;
+    fs_lock_enter();
+    result = fat32_stat_impl(path, size, is_dir);
+    fs_lock_leave();
+    return result;
+}
+
+
 

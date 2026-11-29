@@ -66,13 +66,15 @@
 - 跨 `0x40000000` 边界的镜像同样会在高半段 memset 时 panic。建议：ELF 校验与 `ring3_user_range_permitted` 统一使用 `USER_MM_SPACE_LIMIT`，并逐页确认 `paging_mm_map` 成功。
 - 修复（`9c557b3`）：`PT_LOAD` 的 `vaddr/memsz` 与 `entry` 校验统一收敛到 `USER_MM_SPACE_LIMIT`（1 GiB）；逐页 `paging_mm_map` 后用 `paging_mm_get_phys` 确认映射成功，失败释放物理页并返回 -8。QEMU 实测：vaddr=`0x50000000` 的畸形 ELF 被 `run` 拒绝（"Unable to load or run"），内核存活无 panic。
 
-### P1-5 FAT32/ATA 全局缓冲与 fd 表非重入，IRQ0 可在 kernel shell FAT 操作中途切到 Ring3 进程再进入 FAT32 ⬜
+### P1-5 FAT32/ATA 全局缓冲与 fd 表非重入，IRQ0 可在 kernel shell FAT 操作中途切到 Ring3 进程再进入 FAT32 ✅已修
 
 `src/fs/fat32_core.c:6-8`：`g_sector/g_cluster/g_fs` 是全局静态缓冲；`src/os/syscall.c:108-116` `sysfs_fds` 也是全局 fd 表；`g_cwd`/FAT32 路径状态同样全局共享。
 
 - 用户态 FAT32 syscall 期间，IRQ0 打断的是内核态 syscall 代码，其 IRQ0 `frame->cs` 为内核 CS，`ring3_timer_switch` 会原地返回、不会切走；但 **kernel shell / supervisor 上下文**（`current_process < 0`）执行 `cmd_ls/cat/cp/run/disk` 时，IRQ0 可以切到 READY 的 Ring3 进程。该进程随后可通过 syscall 再进入 FAT32，覆盖 `g_sector/g_cluster/g_fs/g_cwd/sysfs_fds`；回到被抢占的 kernel shell 后继续使用已被覆盖的簇缓冲/目录状态。
 - 触发条件不是理论性的：vt0 回退到 ring0 shell 时，vt1 的 shell3 仍可能 READY/RUNNING；或 supervisor 空闲时其它 vt 有活动进程。`vt_spawn_shell` 已特意关中断规避同类问题（`src/drivers/vt.c:149-158`），但 kernel shell 的 FAT32 命令没有等价保护。
 - 建议：给 FAT32/ATA 操作加“非重入”保护（如全局 FS 锁 + IRQ 关闭临界区），或把 `g_sector/g_cluster` 改为调用方提供的缓冲；至少在 kernel shell 的 FAT32 命令入口保存/恢复共享状态并关中断。
+
+- 修复：新增 `src/fs/fs_lock.c` 深度计数 cli 锁（最外层 `fs_lock_enter` 保存 EFLAGS 并 `cli`，嵌套调用仅 depth++，最外层 `fs_lock_leave` 恢复 IF）——锁粒度精确等于单次 FAT32 操作，内部无 schedule/yield 点，不会跨上下文持锁。15 个公开 `fat32_*` 入口（fat32.c 11 个 + fat32_dir.c 4 个）改为 `*_impl` 静态实现 + 薄 wrapper 持锁；`syscall.c` 的 SYS_FS 内层 switch 抽为 `sys_fs_dispatch()` 整体持锁（顺带保护 `sysfs_fds` fd 表与 `sysfs_readdir_ctx` 回调上下文这两个同样全局的共享态）。`fat32_init`/`fat32_mounted` 为启动期/只读标志不包。两条测试契约改指 `_impl` 名。`make test` 47/47、`make test-qemu` ALL PASS（全部 FAT32 cp/mv/rmdir/LFN/readdir 场景在锁下实测）。
 
 ### P1-6 `user_pages_for_size`/`pages*PAGE_SIZE` 32-bit 回绕，`MEMORY_MALLOC` 巨值返回 `pages=0` 的块 ✅
 

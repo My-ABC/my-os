@@ -23,7 +23,7 @@ class StorageAndShellContractTests(unittest.TestCase):
         self.assertIn("argv[argc] = NULL", body)
 
     def test_shell_cd_normalizes_parent_path_and_prompt_shows_current_directory(self):
-        resolver = function_body(fat32_source(), "fat32_resolve_path")
+        resolver = function_body(fat32_source(), "fat32_resolve_path_impl")
         self.assertIn("component_length == 2U", resolver)
         self.assertIn("output[output_length - 1U] != '/'", resolver)
         text = source("src/shell/shell.c")
@@ -108,7 +108,7 @@ class StorageAndShellContractTests(unittest.TestCase):
         self.assertIn("if (path == 0 || path[0] == '\\0')", body)
         self.assertIn("while (*component == '/')", body)
         self.assertNotIn("path[0] == '/') return g_fs.root_cluster", body)
-        listing = function_body(text, "fat32_list_directory")
+        listing = function_body(text, "fat32_list_directory_impl")
         self.assertIn("(entry[11] & FAT32_ATTR_VOLUME_ID) != 0U", listing)
 
     def test_fat32_recursive_directory_removal_is_bounded_and_skips_dot_entries(self):
