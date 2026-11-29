@@ -414,11 +414,13 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P1
 
-#### R4-N2 `bootloader.asm` stage2 内核大小上限 16384 扇区（8 MiB）超过实际 raw 区 14336 扇区（约 7 MiB），超限内核静默覆写 FAT32 分区 ⬜
+#### R4-N2 `bootloader.asm` stage2 内核大小上限 16384 扇区（8 MiB）超过实际 raw 区 14336 扇区（约 7 MiB），超限内核静默覆写 FAT32 分区 ✅已修
 
 `boot/bootloader.asm:358` `cmp ebx, 16384; ja .ksize_big` 允许最多 8 MiB 内核；但 superdisk 布局把 FAT32 分区起始于 LBA16384，内核 raw 区实际只有 LBA2048–16383 = **14336 扇区 ≈ 7.0 MiB**。`kernel_size` 一旦超过该值，stage2 的 EDD 读+`rep movsb` 会把内核尾部写进分区前部（dd 写入顺序：bootloader→kernel@2048→disk@16384，kernel 超长时 `dd if=$(KERNEL_RAW) seek=2048` 本身就已经覆写了分区内容——Makefile 同样无任何尺寸校验）。当前 `build/myos.raw` = 5,763,072 B（约 5.5 MiB），余量仅 ~1.5 MiB，内核增长即可踩中，且是**静默文件系统损坏**而非启动失败。
 
 建议：stage2 上限改为 `14336`（或按 `SUPERDISK_PART_LBA-2048` 常量）；Makefile `$(SUPERDISK)`/`$(BOOT_IMG)` 加 `KERNEL_RAW` 大小断言（>7 MiB 直接报错）。
+
+**修复（已落地）**：两处都改——`bootloader.asm` stage2 上限 `16384`→`14336` 扇区（= LBA2048–16383，msg_kbig 文案同步改 "~7 MiB"）；Makefile `$(BOOT_IMG)` 加断言（raw ≤ `(32768-2048)*512` = 15 MiB，boot.img 无分区时的实际上限）与 `$(SUPERDISK)` 加断言（raw ≤ `(SUPERDISK_PART_LBA-2048)*512` = 7 MiB，超限直接 `exit 1` 报错而非静默覆写分区）。QEMU 实测 superdisk 冷启动：`kernel bytes: 5763072 -> sectors: 11256` < 14336 ✓，FAT32 挂载 LBA16384、双 vt shell3 正常。
 
 ### P2
 

@@ -355,7 +355,7 @@ edd_ok:
     add eax, 511
     shr eax, 9                  ; 字节数 → 扇区数（向上取整）
     mov ebx, eax                ; 剩余扇区
-    cmp ebx, 16384              ; 上限 8 MiB
+    cmp ebx, 14336              ; 上限 = SUPERDISK 分区前的 raw 区 (LBA2048-16383, ~7 MiB)
     ja .ksize_big
     mov eax, ebx
     call putdec
@@ -530,7 +530,7 @@ msg_rd:      db "  LBA=", 0
 msg_rd2:     db " count=", 0
 msg_rd_bad:  db "[s2] int13 AH=42h failed at LBA=", 0
 msg_k0:      db "[s2] kernel_size=0 (boot.img not patched?)", 13, 10, 0
-msg_kbig:    db "[s2] kernel_size exceeds 8 MiB", 13, 10, 0
+msg_kbig:    db "[s2] kernel_size exceeds raw region (~7 MiB)", 13, 10, 0
 msg_loaded:  db "[s2] kernel loaded -> 0x100000", 13, 10, 0
 msg_pm:      db "[s2] entering PM: eax=0x2BADB002 ebx=0xA000 jmp 0x101000", 13, 10, 0
 

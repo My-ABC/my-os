@@ -270,6 +270,10 @@ $(KERNEL_RAW): build
 
 $(BOOT_IMG): $(BOOTLOADER_BIN) $(KERNEL_RAW)
 	@mkdir -p $(dir $@)
+	@ksize=$$(stat -c%s $(KERNEL_RAW)); \
+	max=$$(( (16777216/512 - 2048) * 512 )); \
+	if [ $$ksize -gt $$max ]; then \
+		echo "error: kernel raw $$ksize bytes exceeds boot.img raw region $$max bytes" >&2; exit 1; fi
 	truncate -s 16777216 $@
 	dd if=$(BOOTLOADER_BIN) of=$@ conv=notrunc
 	python3 -c "import struct,os; f=open('$@','r+b'); f.seek(2044); f.write(struct.pack('<I', os.path.getsize('$(KERNEL_RAW)'))); f.close()"
@@ -285,7 +289,11 @@ SUPERDISK_PART_LBA = 16384
 
 $(SUPERDISK): $(BOOTLOADER_BIN) $(KERNEL_RAW) disk | build
 	@mkdir -p $(dir $@)
-	@sectors=$$(($(shell stat -c%s $(DISK))/512)); \
+	@ksize=$$(stat -c%s $(KERNEL_RAW)); \
+	max=$$(( ($(SUPERDISK_PART_LBA) - 2048) * 512 )); \
+	if [ $$ksize -gt $$max ]; then \
+		echo "error: kernel raw $$ksize bytes exceeds superdisk raw region $$max bytes (LBA2048-$(($(SUPERDISK_PART_LBA)-1)))" >&2; exit 1; fi; \
+	sectors=$$(($(shell stat -c%s $(DISK))/512)); \
 	size=$$(( ($(SUPERDISK_PART_LBA) + sectors) * 512 )); \
 	truncate -s $$size $@; \
 	dd if=$(BOOTLOADER_BIN) of=$@ bs=512 conv=notrunc; \
