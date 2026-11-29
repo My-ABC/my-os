@@ -20,7 +20,8 @@
   `test/integration/fat32_image.py` 的 `add_disk_layout` 按标准布局
   填充 `disk.img`：`/boot/kernel`（`myos.raw` 内核镜像，仅存档——
   引导走 GRUB ISO 或 `-kernel` 路径，不使用此文件）、`/boot/shell3.elf`，以及
-  `build/` 下已构建的示例程序 `/home/{tetris,snake,guess}.elf`。
+  由 `examples` 目标（`make examples`，也是 `disk` 的依赖）从
+  `mini-libc/examples/` 构建的 `/home/{tetris,snake,guess}.elf`。
   已有镜像会被原地更新并清除根目录同名旧副本；以其他方式添加的
   文件会保留。`make run` 依赖 `iso disk` 并无条件
   挂载该镜像，监督器据此自动启动 Ring 3 shell。其他运行目标：
