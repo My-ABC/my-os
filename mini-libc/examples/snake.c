@@ -47,40 +47,50 @@ static void place_food(void) {
     }
 }
 
-/* 墙：row 0 / H+1 横墙，col 0 / W+1 竖墙；游戏区显示在 col 1..W。
- * 逻辑上仍是穿墙 wrap（nx/ny 取模），墙只是视觉边界。 */
-static void draw_walls(void) {
-    int i;
+/* 差异重绘：每帧先拼进 frame[][]，再与 prev[][] 逐格比较，
+ * 只对变化的格子 con_cursor_set + putchar。不再 con_clear 全屏刷新。
+ * 网格覆盖 row 0..H+3 / col 0..W+1：上边框 0、下边框 H+1、
+ * 计分行 H+2、GAME OVER 行 H+3；游戏区显示在 col 1..W、row 1..H。
+ * 墙只是视觉边界，逻辑上仍是穿墙 wrap（nx/ny 取模）。 */
+#define GW 48   /* 宽于游戏区，容纳计分/Game Over 文本行 */
+#define GH (H + 4)
+static char frame[GH][GW];
+static char prev[GH][GW];
+
+static void build_frame(void) {
+    int i, r, c;
+    char b[48];
+    memset(frame, ' ', sizeof(frame));
+    /* 墙 */
     for (i = 0; i <= W + 1; ++i) {
-        con_cursor_set(0, (uint16_t)i);      putchar('-');
-        con_cursor_set((uint16_t)(H + 1), (uint16_t)i); putchar('-');
+        frame[0][i] = '-';
+        frame[H + 1][i] = '-';
     }
     for (i = 1; i <= H; ++i) {
-        con_cursor_set((uint16_t)i, 0);      putchar('|');
-        con_cursor_set((uint16_t)i, (uint16_t)(W + 1)); putchar('|');
+        frame[i][0] = '|';
+        frame[i][W + 1] = '|';
     }
-    con_cursor_set(0, 0);              putchar('+');
-    con_cursor_set(0, (uint16_t)(W + 1)); putchar('+');
-    con_cursor_set((uint16_t)(H + 1), 0);              putchar('+');
-    con_cursor_set((uint16_t)(H + 1), (uint16_t)(W + 1)); putchar('+');
-}
-
-static void draw(void) {
-    int i;
-    con_clear();
-    draw_walls();
-    for (i = 0; i < len; ++i) {
-        con_cursor_set((uint16_t)sy[i] + 1, (uint16_t)(sx[i] + 1));
-        putchar(i == 0 ? '@' : '#');
-    }
-    con_cursor_set((uint16_t)fy + 1, (uint16_t)(fx + 1));
-    putchar('o');
-    con_cursor_set(H + 2, 0);
-    printf("score=%d  WASD move, Ctrl+C quit\n", score);
+    frame[0][0] = frame[0][W + 1] = '+';
+    frame[H + 1][0] = frame[H + 1][W + 1] = '+';
+    /* 蛇与食物（显示右移一列） */
+    for (i = 0; i < len; ++i)
+        frame[sy[i] + 1][sx[i] + 1] = (char)(i == 0 ? '@' : '#');
+    frame[fy + 1][fx + 1] = 'o';
+    /* 计分行 / 结束行 */
+    snprintf(b, sizeof(b), "score=%d  WASD move, Ctrl+C quit", score);
+    for (i = 0; b[i] && i < GW; ++i) frame[H + 2][i] = b[i];
     if (over) {
-        con_cursor_set(H + 3, 0);
-        printf("GAME OVER  final score=%d\n", score);
+        snprintf(b, sizeof(b), "GAME OVER  final score=%d", score);
+        for (i = 0; b[i] && i < GW; ++i) frame[H + 3][i] = b[i];
     }
+    /* 与上一帧 diff，只写变化格 */
+    for (r = 0; r < GH; ++r)
+        for (c = 0; c < GW; ++c)
+            if (frame[r][c] != prev[r][c]) {
+                con_cursor_set((uint16_t)r, (uint16_t)c);
+                putchar(frame[r][c]);
+                prev[r][c] = frame[r][c];
+            }
 }
 
 static void step(void) {
@@ -112,7 +122,8 @@ int main(void) {
     sx[1] = sx[0] - 1; sy[1] = sy[0];
     sx[2] = sx[0] - 2; sy[2] = sy[0];
     place_food();
-    draw();
+    memset(prev, 0, sizeof(prev));   /* 强制首帧全量绘制 */
+    build_frame();
     while (!over) {
         c = kbhit();
         if (c == 'w' || c == 'W') { if (dy == 0) { dx = 0; dy = -1; } }
@@ -120,7 +131,7 @@ int main(void) {
         else if (c == 'a' || c == 'A') { if (dx == 0) { dx = -1; dy = 0; } }
         else if (c == 'd' || c == 'D') { if (dx == 0) { dx = 1; dy = 0; } }
         step();
-        draw();
+        build_frame();
         usleep(TICK_US);
     }
     return 0;
