@@ -68,22 +68,21 @@ static void step(void) {
     /* 穿墙：出左边从右边进，出上边从下边进 */
     int nx = (sx[0] + dx + W) % W;
     int ny = (sy[0] + dy + H) % H;
+    int eating = (nx == fx && ny == fy);
+    /* 不吃时尾节马上让出，撞尾格不算死；吃时整条蛇都算 */
+    int lim = eating ? len : len - 1;
     int i;
-    for (i = 0; i < len; ++i)
+    for (i = 0; i < lim; ++i)
         if (sx[i] == nx && sy[i] == ny) { over = 1; return; }
-    if (nx == fx && ny == fy) {
-        if (len < MAXLEN) {
-            memmove(&sx[1], &sx[0], len * sizeof(int));
-            memmove(&sy[1], &sy[0], len * sizeof(int));
-            ++len;
-        }
-        ++score;
-        place_food();
-    } else {
-        memmove(&sx[1], &sx[0], (len - 1) * sizeof(int));
-        memmove(&sy[1], &sy[0], (len - 1) * sizeof(int));
-    }
+    if (eating && len >= MAXLEN) { over = 1; return; }  /* 满板 = 通关 */
+    memmove(&sx[1], &sx[0], (eating ? len : len - 1) * sizeof(int));
+    memmove(&sy[1], &sy[0], (eating ? len : len - 1) * sizeof(int));
     sx[0] = nx; sy[0] = ny;
+    if (eating) {
+        ++len;
+        ++score;
+        place_food();   /* 此时 sx[] 已含新头，不会把食物刷在蛇身上 */
+    }
 }
 
 int main(void) {
