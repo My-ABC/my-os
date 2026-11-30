@@ -348,14 +348,19 @@ static void read_line(char *line, int size) {
         int other_fg = fg_is_other();
         if (!other_fg) {
             if (!origin_valid && length == 0) {
-                if (screen_takeover) {
-                    screen_takeover = 0;
+                int restore = screen_takeover;
+                screen_takeover = 0;
+                /* Reclaim first: IO_SCREEN_RESTORE is foreground-gated,
+                 * and a self-grant does not re-snapshot (the screen
+                 * still shows the child's frame — exactly what the
+                 * snapshot must not capture). */
+                reclaim_foreground();
+                if (restore) {
                     /* The child may have cleared/redrawn the whole
                      * screen; restore the snapshot the kernel took
                      * when the foreground changed hands. */
                     con_restore_screen();
                 }
-                reclaim_foreground();
                 print_prompt();
                 if (con_cursor_get(&origin_row, &origin_col) == 0)
                     origin_valid = 1;

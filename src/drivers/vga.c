@@ -477,9 +477,10 @@ int vga_screen_restore(int vt, const uint8_t *buf) {
         return -1;
     }
     ctx = &vga_ctxs[vt];
-    /* Restore scroll state first so the cell write below lands inside
-     * the same ring window the snapshot was taken from. */
-    ctx->scroll_row = hdr[2];
+    /* scroll_row only exists for the active vt's video-RAM ring; an
+     * inactive vt renders into the flat 2000-cell text_cells copy, so
+     * a nonzero scroll_row there would index past the buffer. */
+    ctx->scroll_row = (vt == vt_active_index()) ? hdr[2] : 0;
     ctx->cursor_row = hdr[0];
     ctx->cursor_col = hdr[1];
     if (ctx->scroll_row > VT_RING_MAX_SCROLL) {

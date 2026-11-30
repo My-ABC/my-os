@@ -1,5 +1,6 @@
 #include "keyboard.h"
 #include "io.h"
+#include "serial.h"
 #include "stddef.h"
 #include "ring3.h"
 #include "signal.h"
@@ -323,6 +324,11 @@ void keyboard_irq(void) {
         uint32_t fg = ring3_foreground_pid_vt(vt_active_index());
         if (fg != 0U) {
             ring3_signal_send(fg, SIGTSTP);
+        } else {
+            /* No foreground owner: the key is still consumed (a
+             * buffered ^Z would self-deliver later), but leave a
+             * trace in the kernel log instead of eating it silently. */
+            serial_print("[kbd] Ctrl+Z ignored: no foreground process\n");
         }
         return;
     }

@@ -1,9 +1,9 @@
 # MyOS 代码审计报告（P0–P3）
 
-- 审计基线：第四轮 @ `8ff7dca`（第三轮基线 `syscall.c`/mini-libc 专项；前两轮基线 `feature/vt-f1-f2` @ `b1989bf`、`9dee583`）
+- 审计基线：第七轮 @ `f2b7fef`（`376e474..HEAD`，11 个提交）；前轮基线第四~六轮 @ `8ff7dca`（第三轮基线 `syscall.c`/mini-libc 专项；前两轮基线 `feature/vt-f1-f2` @ `b1989bf`、`9dee583`）
 - 范围：第四轮覆盖 `4b54769..HEAD` 全部变更（VGA CRTC 硬件滚动环、VGA/VBE 光标显隐、`IO_CURSOR_HIDE/SHOW`、mini-libc `rand` RDRAND/RDSEED、snake 差异重绘、`make examples`/`superdisk`/`boot.img` 链路）+ **`boot/bootloader.asm` 首次全量审计**（538 行两级 MBR 引导器，两轮基线时尚不存在）+ `Makefile`/`linker.ld`/`pmm.c`/`kernel.c`/`vt.c`/`vga.c`/`vbe.c`/`syscall.c` 交叉核对
 - 方法：按 `.github/agents/my-os-kernel.agent.md` 的架构约束逐文件核对；对照 `regs.h`/`interrupt.asm`/`idt.c` 栈帧契约、VT/串口/KMAP/PDE 复用/内存所有权/syscall 用户指针边界逐项验证；第二轮复核 P1-3/P1-4 修复正确性，并对照 `elf_demo.asm`/`shell3.elf` 程序头验证 ELF 装载页权限路径；第四轮对照 `pmm.c` 的 Multiboot 索引表、`linker.ld`/`nm` 符号地址与 QEMU CRTC 行为逐项验证新引导/滚屏路径
-- 验证：前四轮均为文档审计，未改代码；第四轮已运行 `make build`（通过）与 `make test`（47 项通过）。未运行 `make test-qemu`/`make run-superdisk`
+- 验证：前六轮为文档审计未改代码（第四~六轮运行 `make build`+`make test` 47 项通过，未运行 QEMU）；第七轮已运行 `make build`（通过）与 `make test`（47 项通过）。均未运行 `make test-qemu`
 
 ## 严重度定义
 
@@ -651,3 +651,65 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 `shell_ring3.c` `cmd_run`（739-751 行）直接 `execve`，全程无 `IO_CLEAR`/`con_clear`。对自带 `con_clear` 的程序（tetris 开局清一次）影响小；对不清屏的程序（snake 差异重绘、guess 等）屏幕上半部残留 shell 提示符/历史输出，观感混乱；程序退出后亦无清屏，最后一帧与新 prompt 直接拼接。内核 shell 的 `run` 同样如此。
 
 **建议**：`cmd_run` 在 `execve` 成功后由程序自行决定（保持现状）；或 shell 在 exec 前 `con_clear()` 一次（代价是 `run` 短进程也清屏）。属观感问题，优先级最低。
+
+---
+
+## 第七轮复审新增条目（fs_lock 重入锁 / GDT TSS 修复复核 / SIGTSTP·SIGCONT 前后台切换 / vt 屏幕快照）
+
+第七轮基线 `376e474..HEAD`（`f2b7fef`），覆盖 11 个新提交：P1-5 `fs_lock` 落地、R4-N1/R4-N2/R5-N1/R6-N1 修复复核、FB-3 孤儿收割、FB-4 `vbe_cursor_tick` globals 保存、Ctrl+Z/SIGTSTP、SIGCONT 前台授予、`IO_CLEAR`/`IO_CURSOR_*` 前台门控、per-vt 屏幕快照（`IO_SCREEN_SAVE/RESTORE` + `vt_screen_save/restore`）、mini-libc `con_save/restore_screen`、snake/tetris 全量重绘。编号沿用 R7-Nx。
+
+### P1
+
+#### R7-N1 `vga_screen_restore` 向非活动 vt 写入非零 `scroll_row`，复活 R4-N1 的 `text_cells` 越界写 ⬜
+
+`src/drivers/vga.c` `vga_screen_restore`：无条件执行 `ctx->scroll_row = hdr[2]`（仅钳到 `VT_RING_MAX_SCROLL`）。R4-N1 的不变式是"**非活动 vt 的 `scroll_row` 恒为 0**"——`vga_putchar` 对所有 vt 都用 `(scroll_row + cursor_row) * 80 + col` 索引，非活动 vt 的目标是仅 2000 cell 的 `text_cells`，`scroll_row>0` 即越界写进 `vts[]`/相邻 BSS（与 R4-N1 同机制）。`vt_do_switch` 只在**切入**时 `vga_text_reset_scroll(target)`，并不能阻止 restore 在非活动期间重新写入非零值。
+
+- 快照侧：`vga_screen_save` 保存的是 `ctx->scroll_row`——活动 vt 滚动后（文本模式内核日志几乎必然 scroll_row>0）snap 里就带非零值；vt 切走后 `scr_buf` 仍保留该值。
+- 触发：vt1 活动时 scroll_row>0 → F1 切走（scroll_row 归零）→ vt1 上 fg 进程（vt1 的 foreground_pid 独立于活动 vt）任何时刻调 `con_restore_screen()`——`IO_SCREEN_RESTORE` **无前台门控**（见 R7-N2），后台进程同样可达；shell_ring3 的 `read_line` 在"本 vt 前台易主后收回"路径也会自动调。restore 后 `scroll_row=旧值>0`，下一次 putchar（shell 重画 prompt 都算）立即越界。
+- 修复方向：`vga_screen_restore` 中 `ctx->scroll_row = (vt == vt_active_index()) ? clamp(hdr[2]) : 0`；或在 `vt_do_switch`/`vt_screen_restore` 入口对非活动 vt 强制清零。VBE 路径无此概念（无 scroll_row）。
+
+### P2
+
+#### R7-N2 `IO_SCREEN_SAVE`/`IO_SCREEN_RESTORE` 未做前台归属门控，后台进程可覆写快照/重绘可见屏 ⬜
+
+`src/os/syscall.c:683-688`：两个新 op 直接调 `vt_screen_save/restore`，没有像 `IO_CLEAR`/`IO_CURSOR_SET`/`IO_CURSOR_HIDE/SHOW`（本轮刚补的门控，`:649-678`）那样校验 `ring3_current_pid() == ring3_foreground_pid_vt(current_vt)`。后果：
+
+- 后台进程 `con_restore_screen()` → `vga/vbe_screen_restore` 直接把快照写回**活动 vt 的 scanout/文本环**（`vt_vbe_target`/`vt_text_target` 对活动 vt 返回可见缓冲）→ 任意时刻擦掉 shell 当前画面；
+- 后台进程 `con_save_screen()` → 覆盖 per-vt `scr_buf`，可能把"shell 已恢复后的画面"存成快照，干扰下次前台交接的恢复语义；
+- 与 f2b7fef "display syscalls by foreground" 的策略不一致——同一类操作一半有门一半没有。
+
+修复：两个 case 复用同一前台判定（`pid==0 || pid!=foreground_pid_vt` → 返回 0/-1）。注意门控按**本 vt 前台**而非活动 vt 判定，与既有 IO_WRITE/IO_CLEAR 语义一致；R7-N1 的 scroll_row 问题仍需单独修（前台进程在非活动 vt 上 restore 同样触发）。
+
+#### R7-N3 `vt_screen_save` 的 `scr_buf` 扩容/释放序列在 IRQ 使能下执行，与并发 save/restore 存在 double-free/UAF 窗口 ⬜
+
+`src/drivers/vt.c:351-372`：`kmalloc → kfree(旧 scr_buf) → scr_buf=nb → scr_cap=size` 整段在 `vt_irq_save()`（cli）**之外**。IRQ0 可在指令间抢占：
+
+- 抢占点 1（`kfree` 之后、`scr_buf=nb` 之前）：`scr_buf` 仍指向已释放块、`scr_cap` 仍是旧值（<size）。另一进程（另一 vt 的 save 不冲突；**同 vt** 的另一个进程或同一进程重入路径——实际同 vt 同时只有一个进程跑 syscall，但 IRQ0 可切到同 vt 的另一个 READY 进程）进入 save，看到 `scr_cap<size` → 再 `kmalloc` + 对同一 `scr_buf` `kfree` → **double-free** 内核堆；
+- 抢占点 2（`scr_buf=nb` 之后、`scr_cap=size` 之前）：另一 save 见旧 cap → 分配 nb2 并 `kfree(scr_buf)`——恰好释放**新**缓冲 → 后续 `vbe/vga_screen_save` 往已释放块写 4 MiB 像素；
+- `vt_screen_restore` 的 `scr_buf!=0 && scr_valid` 预检同样在 cli 之外：预检通过后被抢占，save 方完成换 buf，restore 在 cli 内从**已释放**的旧指针 memcpy → UAF 读（内容写进屏幕，泄漏内核堆数据到显示器——信息泄漏+画面垃圾）。
+
+窗口只有几条指令、需 IRQ0 恰好落入，属低概率高后果。修复：把整个 save（含扩容）放进 `vt_irq_save` 临界区（kmalloc 本身可在 cli 下执行，heap 无睡眠点），或先分配新块→cli 内原子换指针→cli 外释放旧块；restore 把预检移进 cli 区内。
+
+### P3
+
+1. `vt_spawn_shell` 在 `spawn_failed` 检查处提前 return，**先于** `ring3_kill_vt`——永久失败 vt 上的孤儿进程永远不会被收割（FB-3 修复对该路径不完整）；瞬时重试路径每次 spawn 前都会先杀光本 vt 进程再拉起，语义正确但值得注释说明"重试也会清场"。
+2. mini-libc `kill()` 的 errno 映射漏 `SIGCONT`：`kill(pid,SIGCONT)` 失败时返回 EINVAL 而非 ESRCH（`signal.c:34-38` 只列 INT/KILL/TSTP）。同时 `ring3_signal_send` 用 `SIG_VALID` 校验，`SIGCONT` 实际可通过 `kill()` 投递（默认 IGN，无害）——`docs/*/13-signals.md` 写"仅接受 SIGINT/SIGKILL/SIGTSTP"与实现不符，需同步。
+3. `fs_lock` 只保证**单次** `fat32_*`/`SYS_FS` 调用原子；内核 shell 复合命令（`cp -r` 两趟遍历、`cat` 的 stat+read、`mv` 的 resolve+move）在多次加锁调用之间仍可被 IRQ0 切走、由 ring3 进程改盘：目录在 count/fill 两趟之间漂移 → `filled!=total` 报错（已有防护）；`g_cwd` 在已解析绝对路径使用前被 `FS_CHDIR` 改掉不影响正确性（路径已物化），仅影响后续相对路径解析。属可接受的残余竞争，建议在 `fs_lock.h` 注释中声明"锁粒度=单次 FS 操作"。
+4. `ring3_foreground_release` 的父回退只认父进程 `READY/RUNNING`，不含 `SLEEPING`——Ctrl+Z 时若 shell3 正在 `TIME_SLEEP`，fg 槽落 0，直到父进程醒来走 `reclaim_foreground`/`proc_set_foreground`（接受 SLEEPING）才恢复，期间 `fg_is_other()` 为假、无害但有空窗。另：release 路径**不发 SIGCONT**（只有 `ring3_set_foreground` 发）——若父进程是装了 SIGCONT handler 的全屏程序，"被收回前台"这一事实它收不到通知。
+5. keyboard.c Ctrl+Z 在 `fg==0`（内核 shell 持有终端）时同样 `return` 吞掉按键——与 Ctrl+C 留 `KEYBOARD_KEY_SIGINT` 字节给内核 shell 的策略不对称；内核 shell 按 Ctrl+Z 完全无反应（观感）。`path_absolute`/`rm_check_target` 在组合路径超 `PATH_MAX*2` 时 fail-open（`path_absolute` 返回 -1 → 检查跳过）——超长路径 FAT32 本就拒绝，风险极低。
+6. SIGTSTP 语义为 POSIX `bg` 而非 `stop`：进程释放前台后**继续运行**（snake 仍按 120 ms 节奏渲染，被 IO_WRITE 前台门控丢弃输出但烧 CPU）。文档已写明，记录备查；如需真 stop 需新增 SLEEPING-like STOPPED 态。
+
+### 复核结论（本轮确认无新问题）
+
+- **fs_lock 正确性**：`fs_lock_enter` 仅在 depth==0 时保存 EFLAGS 并 cli，嵌套不重复保存；`fs_lock_leave` depth 归零且保存的 IF=1 才 sti——与调用方原 IF=0 的上下文（vt spawn、panic 路径）兼容。15 个有状态公开入口全部 `_impl`+wrapper（fat32.c 11 + fat32_dir.c 4），`utf16LE_to_ascii`/`ascii_to_utf16LE` 为纯函数不锁、`fat32_init`/`fat32_mounted` 为启动期/只读不锁，覆盖完整无遗漏。`sys_fs_dispatch` 整体持锁使 `sysfs_fds`/`g_cwd`/readdir ctx 在单 syscall 内原子；dispatch 内对 fat32 wrapper 的嵌套加锁 depth 计数正确。`fat32_list_directory` 回调约束（禁文件 I/O）在 cli 下仍成立——`sysfs_readdir_cb`/`cp_*_callback` 均只写内存。
+- **R6-N1 修复**：`gdt[GDT_ENTRY_COUNT=9]`、limit=0x47、普通 TSS index5-6（gdt[6] 显式清零高半）、DF TSS 移 index7-8（选择子 0x38，`idt.c` 任务门同步）、高半 qword 清零——与 16 字节 TSS 描述符布局一致，DF 路径不再越界。
+- **R4-N1 修复**：`vt_do_switch` 对 old vt 同样 `vga_text_reset_scroll`（vt.c:264），切出后 scroll_row=0；但 R7-N1 的 restore 路径绕过了该不变式。
+- **R4-N2 修复**：bootloader 上限 14336 扇区与 Makefile 两处断言（boot.img 15 MiB / superdisk 7 MiB）一致，`kernel_size` patch 与 raw 区计算吻合。
+- **FB-4 修复**：`vbe_cursor_tick` 入口保存 `vbe_target`/`vbe_cur`、出口恢复，重构为单出口无早退泄漏；tick 期间 select 到活动 vt 的行为本身合法。
+- **Ctrl+Z/SIGTSTP**：ISR 内 `ctrl_pressed && (c=='z'||'Z')` 位于修饰键翻译之后、入队之前；set1/set2 断码、F1/F2、扩展键均不受影响；`fg==0` 时仅吞键不投信号。SIGTSTP DFL→`ring3_foreground_release`（仅持有槽位时生效）→父回退；catchable/`SIG_IGN` 分支正确；`SIG_CONT` DFL→`SIG_DEFAULT_IGNORE`→`sig_fatal_default`=false→pending 清除，不会误杀。
+- **SIGCONT 时序**：`ring3_set_foreground` 先写 `foreground_pid` 再 `irq_restore` 后 `ring3_signal_send`——投递发生在前台已生效之后，handler 内 `con_cursor_hide` 的前台门控必然通过；`signal()`/`kill()`/头文件三处 SIG 集合一致（除 R7-N3#2 的 errno/文档小漂移）。
+- **快照机制其余部分**：`vt_screen_save` 的 size 计算（VBE=`sizeof(vbe_ctx)+vbe_scanout_bytes()`≤stride 4 MiB+ε；文本=8+4000B）、`scr_cap` 复用、cli 包裹 memcpy、`vbe_ctx` 无指针字段可安全 memcpy、活动/非活动 vt 分别取 scanout/私有 backing——除 R7-N1/N3 外正确。`vt_screen_restore` 对活动 vt 的 `vga_apply_start/cursor_shape/update_cursor` 三连正确；`vt_do_switch` 与快照正交（switch 拷贝 fb↔scanout，restore 写目标侧）。
+- **前台门控（f2b7fef）**：`IO_CLEAR`/`IO_CURSOR_SET/HIDE/SHOW` 的 `pid==0 || pid!=foreground_pid_vt(current_vt)` 判定与 IO_WRITE/IO_READ 既有门控一致；`IO_CURSOR_GET`/`IO_CONSOLE_INFO` 只读放行合理；内核态 `sys_call` 调用返回 0 不产生副作用。
+- **shell 层**：`screen_takeover` 每次易主置 1、空行收回时消费一次（不每 prompt 恢复）、`reclaim_foreground` 仅在 `proc_foreground()<0` 时调用避免每次 prompt 打 PROC_SET_FG；`cmd_bg` 改为"非前台 pid 显式报错"修掉了 FB-2 的假成功（跨 vt fg 仍未校验，FB-2 条目保持 ⬜）；`path_absolute`/`path_is_cwd_or_ancestor` 的 `.`/`..` 折叠、`/` 边界前缀比较、根特判逐路径核对正确（含 `rm -f .`/`..`/`/`、cwd 内外、超长 fail-open 见 P3#5）。
+- **mini-libc**：`signal()` 放行 SIGCONT/SIGTSTP、`on_sigcont` 置 `need_full_redraw`+`memset(prev/sh,0)` 强制全量重绘、`con_save/restore_screen` 走 `syscall0(SYS_IO,…)` 与 ABI 一致；snake/tetris 的 diff/shadow 失效逻辑正确。
+- **验证**：`make build` 通过；`make test` 47/47 通过（含更新后的 GDT 选择子契约）。未运行 `make test-qemu`。

@@ -71,6 +71,11 @@ static void ring3_foreground_release(struct ring3_process *process) {
             (processes[i].state == RING3_PROCESS_READY ||
              processes[i].state == RING3_PROCESS_RUNNING)) {
             foreground_pid[vt] = parent;
+            /* Same SIGCONT contract as ring3_set_foreground: the
+             * parent just regained the console (child exit, kill,
+             * or SIGTSTP release), so apps that redraw on resume
+             * get notified on this path too. */
+            ring3_signal_send(parent, SIGCONT);
             return;
         }
     }

@@ -351,9 +351,13 @@ int vt_screen_save(int vt) {
     if (size == 0) {
         return -1;
     }
+    /* The whole check/alloc/swap runs with IRQs off: an IRQ0 tick
+     * preempting between kfree(old) and the pointer store would UAF. */
+    flags = vt_irq_save();
     if (vts[vt].scr_cap < size) {
         uint8_t *nb = kmalloc(size);
         if (nb == 0) {
+            vt_irq_restore(flags);
             return -1;
         }
         if (vts[vt].scr_buf != 0) {
@@ -362,7 +366,6 @@ int vt_screen_save(int vt) {
         vts[vt].scr_buf = nb;
         vts[vt].scr_cap = size;
     }
-    flags = vt_irq_save();
     rc = vbe_available() ? vbe_screen_save(vt, vts[vt].scr_buf)
                          : vga_screen_save(vt, vts[vt].scr_buf);
     vt_irq_restore(flags);
@@ -375,11 +378,14 @@ int vt_screen_save(int vt) {
 int vt_screen_restore(int vt) {
     uint32_t flags;
     int rc;
-    if (vt < 0 || vt >= VT_COUNT || vts[vt].scr_buf == 0 ||
-        !vts[vt].scr_valid) {
+    if (vt < 0 || vt >= VT_COUNT) {
         return -1;
     }
     flags = vt_irq_save();
+    if (vts[vt].scr_buf == 0 || !vts[vt].scr_valid) {
+        vt_irq_restore(flags);
+        return -1;
+    }
     rc = vbe_available() ? vbe_screen_restore(vt, vts[vt].scr_buf)
                          : vga_screen_restore(vt, vts[vt].scr_buf);
     vt_irq_restore(flags);

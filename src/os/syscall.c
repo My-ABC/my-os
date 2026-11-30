@@ -681,10 +681,20 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                 case IO_CONSOLE_INFO:
                     return ((uint32_t)vga_rows() << 16) | vga_columns();
                 case IO_SCREEN_SAVE:
-                    return vt_screen_save((int)ring3_current_vt()) == 0
-                               ? 0U : (uint32_t)-1;
                 case IO_SCREEN_RESTORE:
-                    return vt_screen_restore((int)ring3_current_vt()) == 0
+                    /* Snapshot ops are display ownership too: a
+                     * backgrounded process must not overwrite the
+                     * visible screen or poison the shell's snapshot. */
+                    if (ring3_current_pid() == 0U ||
+                        ring3_current_pid() !=
+                            ring3_foreground_pid_vt(
+                                (int)ring3_current_vt())) {
+                        return (uint32_t)-1;
+                    }
+                    return (op == IO_SCREEN_SAVE
+                                ? vt_screen_save((int)ring3_current_vt())
+                                : vt_screen_restore(
+                                      (int)ring3_current_vt())) == 0
                                ? 0U : (uint32_t)-1;
                 default:
                     return (uint32_t)-1;
@@ -837,8 +847,14 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                                ? 0 : (uint32_t)-1;
                     }
                     /* Snapshot the target vt's screen before the new
-                     * foreground owner starts drawing over it. */
-                    vt_screen_save(ring3_pid_vt(a1));
+                     * foreground owner starts drawing over it. A
+                     * self-grant (shell reclaiming after fg==0) keeps
+                     * the existing snapshot — the screen still shows
+                     * the child's last frame, which is exactly what
+                     * the snapshot must NOT capture. */
+                    if (a1 != ring3_current_pid()) {
+                        vt_screen_save(ring3_pid_vt(a1));
+                    }
                     return ring3_set_foreground(a1) == 0 ? 0 : (uint32_t)-1;
                 case PROC_EXEC: {
                     char path[SYSFS_PATH_MAX];
