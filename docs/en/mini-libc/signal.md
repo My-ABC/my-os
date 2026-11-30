@@ -1,8 +1,9 @@
 # `signal.h` — signals
 
-Over `SYS_SIG`. The kernel implements exactly two signals:
-`SIGINT` (catchable, delivered on Ctrl+C) and `SIGKILL`
-(uncatchable, always fatal). There is no `sigprocmask`/`sigaction`
+Over `SYS_SIG`. The kernel implements three signals:
+`SIGINT` (catchable, delivered on Ctrl+C), `SIGKILL`
+(uncatchable, always fatal), and `SIGTSTP` (catchable,
+delivered on Ctrl+Z — default action backgrounds the process). There is no `sigprocmask`/`sigaction`
 mask support — `signal()` is the whole interface.
 
 ## Types and constants
@@ -17,6 +18,7 @@ typedef void (*sig_t)(int);
 
 #define SIGINT  2
 #define SIGKILL 9
+#define SIGTSTP 20
 #define NSIG    32
 ```
 
@@ -27,8 +29,8 @@ typedef void (*sig_t)(int);
 - **Parameters**: `sig` — signal number; `func` — handler function,
   `SIG_DFL` (default), or `SIG_IGN` (ignore).
 - **Returns**: previous disposition, or `SIG_ERR` on error.
-- **Details**: Only `SIGINT` is catchable; installing a handler or
-  `SIG_IGN` for `SIGKILL` fails. A caught handler runs on the user
+- **Details**: `SIGINT` and `SIGTSTP` are catchable; installing a
+  handler or `SIG_IGN` for `SIGKILL` fails. A caught handler runs on the user
   stack with a cdecl frame (`[esp]=restorer`, `[esp+4]=sig`), so a
   plain `void handler(int sig)` works; returning from it resumes
   the interrupted context automatically. Handlers must be
@@ -37,8 +39,8 @@ typedef void (*sig_t)(int);
 
 ### `int kill(pid_t pid, int sig)`
 
-- **Parameters**: `pid` — target process; `sig` — `SIGINT` or
-  `SIGKILL`.
+- **Parameters**: `pid` — target process; `sig` — `SIGINT`,
+  `SIGKILL`, or `SIGTSTP`.
 - **Returns**: `0` on success, `< 0` on error (`ESRCH` for dead/ bad
   pid).
 - **Details**: `SIGKILL` is uncatchable and fatal. Signals are

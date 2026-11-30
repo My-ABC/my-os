@@ -5,13 +5,14 @@ Signal numbers are defined in `include/os/signal.h`.
 
 ## Signal numbers
 
-Only two signals are implemented so far; other numbers in the 1–31
+Three signals are implemented so far; other numbers in the 1–31
 range are reserved:
 
 | Number | Name | Default action |
 |--------|------|----------------|
 | 2 | `SIGINT` | terminate (sent by Ctrl+C) |
 | 9 | `SIGKILL` | terminate, cannot be caught or blocked |
+| 20 | `SIGTSTP` | background: release the vt foreground slot (sent by Ctrl+Z) |
 
 `NSIG` is 32 so the pending/blocked bitmasks and handler table have
 room to grow. `SIG_DFL` (0) selects the default action and `SIG_IGN`
@@ -51,6 +52,11 @@ Delivery is poll-based at safe points rather than interrupt-driven:
 Disposition handling in `sig_actionable()`:
 
 - `SIG_IGN` → the pending bit is cleared.
+- `SIG_DFL` on `SIGTSTP` → `ring3_foreground_release()` hands the vt
+  foreground slot back to the process's parent (the shell), so the
+  process keeps running in the background; the pending bit is cleared.
+  A custom `SIGTSTP` handler overrides this and is responsible for
+  its own disposition.
 - `SIG_DFL` on a fatal signal → the process is terminated.
 - `SIG_DFL` on an ignore-by-default signal → the pending bit is
   dropped (no such signals are defined yet).
@@ -96,9 +102,16 @@ syscall frame abandons that syscall — there is no restart or
   harmless because the signal is already pending or being handled.
   With no foreground process the byte is consumed by the shell, which
   echoes `^C` and discards the line being edited.
+- **Ctrl+Z**: with Ctrl held, `z`/`Z` sends `SIGTSTP` directly to the
+  vt foreground process from the keyboard ISR and is consumed without
+  entering the line buffer (a buffered `^Z` byte would let the next
+  reader self-deliver the signal). The default disposition releases
+  the foreground slot, which returns it to the parent shell; the
+  process continues running with its output suppressed until `fg`
+  restores it.
 - **`SIG_KILL` (`SYS_SIG`/1)**: `ecx` = pid, `edx` = signal number; marks the
-  signal pending on the target process. Only `SIGINT`/`SIGKILL` are
-  accepted; reserved numbers return -1. Returns 0 or -1.
+  signal pending on the target process. Only `SIGINT`/`SIGKILL`/
+  `SIGTSTP` are accepted; reserved numbers return -1. Returns 0 or -1.
 - **`SIG_SIGNAL` (`SYS_SIG`/2)**: `ecx` = signal number, `edx` = handler
   (0 = default, 1 = ignore, otherwise a user address below
   `USER_SPACE_END`). Sets the disposition for the *current* process.
@@ -123,4 +136,6 @@ syscall frame abandons that syscall — there is no restart or
 - No `wait`/exit-status reporting or IPC.
 - Synchronous signals (e.g. a fault signal on page fault) are not
   generated; faults still terminate the process directly.
-- `SIGSTOP`/job control is not implemented.
+- `SIGSTOP` and full job control (process groups, terminal-generated
+  stop for non-foreground reads) are not implemented; `SIGTSTP`
+  backgrounds without suspending execution.

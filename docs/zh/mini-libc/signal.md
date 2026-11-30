@@ -1,7 +1,8 @@
 # `signal.h` — 信号
 
-基于 `SYS_SIG`。内核恰好实现两个信号：`SIGINT`（可捕获，
-Ctrl+C 投递）和 `SIGKILL`（不可捕获，必然致命）。没有
+基于 `SYS_SIG`。内核实现三个信号：`SIGINT`（可捕获，Ctrl+C 投递）、`SIGKILL`
+（不可捕获，必然致命）和 `SIGTSTP`（可捕获，Ctrl+Z 投递——
+默认动作将进程转入后台）。没有
 `sigprocmask`/`sigaction` 屏蔽支持——`signal()` 就是全部接口。
 
 ## 类型与常量
@@ -16,6 +17,7 @@ typedef void (*sig_t)(int);
 
 #define SIGINT  2
 #define SIGKILL 9
+#define SIGTSTP 20
 #define NSIG    32
 ```
 
@@ -26,8 +28,8 @@ typedef void (*sig_t)(int);
 - **参数**：`sig` — 信号编号；`func` — 处理函数、`SIG_DFL`
   （默认）或 `SIG_IGN`（忽略）。
 - **返回值**：先前的处置方式；失败返回 `SIG_ERR`。
-- **详细说明**：只有 `SIGINT` 可捕获；为 `SIGKILL` 安装处理函数
-  或 `SIG_IGN` 会失败。捕获的处理函数在用户栈上以 cdecl 帧运行
+- **详细说明**：`SIGINT` 和 `SIGTSTP` 可捕获；为 `SIGKILL` 安装
+  处理函数或 `SIG_IGN` 会失败。捕获的处理函数在用户栈上以 cdecl 帧运行
   （`[esp]=restorer`、`[esp+4]=sig`），因此普通的
   `void handler(int sig)` 即可；处理函数返回后自动恢复被中断的
   上下文。实践中处理函数应是异步信号安全的——被中断的上下文可
@@ -35,7 +37,8 @@ typedef void (*sig_t)(int);
 
 ### `int kill(pid_t pid, int sig)`
 
-- **参数**：`pid` — 目标进程；`sig` — `SIGINT` 或 `SIGKILL`。
+- **参数**：`pid` — 目标进程；`sig` — `SIGINT`、`SIGKILL` 或
+  `SIGTSTP`。
 - **返回值**：成功 `0`；失败 `< 0`（pid 无效/已死返回 `ESRCH`）。
 - **详细说明**：`SIGKILL` 不可捕获且必然致命。信号在目标下一个
   信号检查点（阻塞类系统调用）投递；发给**当前**进程的信号在

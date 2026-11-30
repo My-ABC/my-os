@@ -7,7 +7,10 @@
 /* Implemented signal numbers; other values are reserved */
 #define SIGINT    2
 #define SIGKILL   9
-#define SIG_VALID(sig) ((sig) == SIGINT || (sig) == SIGKILL)
+#define SIGTSTP   20   /* Ctrl+Z: default action returns the vt foreground
+                        slot to the parent (background); catchable */
+#define SIG_VALID(sig) ((sig) == SIGINT || (sig) == SIGKILL || \
+                        (sig) == SIGTSTP)
 
 #define NSIG      32
 

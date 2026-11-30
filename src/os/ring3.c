@@ -610,7 +610,14 @@ static uint32_t sig_actionable(struct ring3_process *p, uint32_t *handled) {
         if (p->sig_handler[s] == SIG_IGN) {
             p->sig_pending &= ~bit;
         } else if (p->sig_handler[s] == SIG_DFL) {
-            if (sig_fatal_default(s)) {
+            if (s == SIGTSTP) {
+                /* Ctrl+Z default: stop meaning "background" — hand the
+                 * vt foreground slot back (foreground_release falls
+                 * through to the parent shell) without killing the
+                 * process. Only acts when p actually holds the slot. */
+                ring3_foreground_release(p);
+                p->sig_pending &= ~bit;
+            } else if (sig_fatal_default(s)) {
                 fatal |= bit;
             } else {
                 p->sig_pending &= ~bit;

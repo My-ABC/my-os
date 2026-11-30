@@ -5,12 +5,13 @@ MyOS 为 Ring 3 进程实现了基础的信号机制。信号编号定义于
 
 ## 信号编号
 
-目前只实现两个信号，1–31 范围内的其他编号为保留：
+目前实现三个信号，1–31 范围内的其他编号为保留：
 
 | 编号 | 名称 | 默认动作 |
 |------|------|----------|
 | 2 | `SIGINT` | 终止（由 Ctrl+C 产生） |
 | 9 | `SIGKILL` | 终止，不可捕获或屏蔽 |
+| 20 | `SIGTSTP` | 转入后台：归还 vt 前台槽位（由 Ctrl+Z 产生） |
 
 `NSIG` 为 32，pending/blocked 位掩码和 handler 表有扩展空间。
 `SIG_DFL`（0）选择默认动作，`SIG_IGN`（1）忽略信号。`SIGKILL`
@@ -47,6 +48,10 @@ MyOS 为 Ring 3 进程实现了基础的信号机制。信号编号定义于
 `sig_actionable()` 的处置逻辑：
 
 - `SIG_IGN` → 清除 pending 位。
+- `SIG_DFL` 且为 `SIGTSTP` → `ring3_foreground_release()` 把 vt 前台
+  槽位归还给该进程的父进程（shell），进程继续在后台运行；pending
+  位被清除。自定义 `SIGTSTP` handler 会覆盖此默认行为，由 handler
+  自行决定处置。
 - `SIG_DFL` 且信号致命 → 终止进程。
 - `SIG_DFL` 且信号默认忽略 → 丢弃 pending 位（目前没有此类信号）。
 - 自定义用户 handler → 投递编号最小的 pending 已处理信号（见下）。
@@ -83,9 +88,14 @@ READY 进程的已存帧都有效）以及 `IO_READ`/`IO_GETCHAR` 等待循环�
   读到，都可能再次投递 `SIGINT`，但因信号已 pending 或正在处理，
   属无害重复。无前台进程时字节由 Shell 消费，回显 `^C` 并丢弃当前
   输入行。
+- **Ctrl+Z**：按住 Ctrl 时 `z`/`Z` 由键盘 ISR 直接向 vt 前台进程发
+  送 `SIGTSTP`，且不进入行缓冲（若缓冲 `^Z` 字节，下一个读者——例
+  如重新获得前台的 shell——会自投递该信号）。默认处置归还前台槽
+  位，使进程回到父 shell 手中；进程继续运行、输出被抑制，直到 `fg`
+  恢复其前台状态。
 - **`SIG_KILL`（`SYS_SIG`/1）**：`ecx` = pid、`edx` = 信号编号；把信号置为
-  目标进程的 pending。只接受 `SIGINT`/`SIGKILL`，保留编号返回 -1。
-  返回 0 或 -1。
+  目标进程的 pending。只接受 `SIGINT`/`SIGKILL`/`SIGTSTP`，保留编
+  号返回 -1。返回 0 或 -1。
 - **`SIG_SIGNAL`（`SYS_SIG`/2）**：`ecx` = 信号编号、`edx` = 处理器
   （0 = 默认、1 = 忽略、否则为 `USER_SPACE_END` 以下的用户地址）。
   设置*当前*进程对该信号的处置；`SIGKILL` 不可捕获，保留编号返回
@@ -106,4 +116,5 @@ READY 进程的已存帧都有效）以及 `IO_READ`/`IO_GETCHAR` 等待循环�
 - 没有 `wait`/退出状态或 IPC。
 - 同步信号（如页错误时的故障信号）尚未生成；故障仍直接终止进
   程。
-- `SIGSTOP`/作业控制未实现。
+- `SIGSTOP` 与完整作业控制（进程组、终端对非前台读的停止）未实
+  现；`SIGTSTP` 只转入后台，不挂起执行。

@@ -312,6 +312,21 @@ void keyboard_irq(void) {
         }
     }
 
+    /* Ctrl+Z sends SIGTSTP straight to the vt foreground process and
+     * is consumed here — no byte enters the line buffer. Buffering a
+     * ^Z byte would let the NEXT reader (e.g. the shell regaining
+     * foreground) self-deliver SIGTSTP and drop its own fg slot. The
+     * pending signal is enough: every blocking wait polls
+     * ring3_signal_deliver_current, whose SIGTSTP default action
+     * releases the foreground slot back to the parent shell. */
+    if (ctrl_pressed && (c == 'z' || c == 'Z')) {
+        uint32_t fg = ring3_foreground_pid_vt(vt_active_index());
+        if (fg != 0U) {
+            ring3_signal_send(fg, SIGTSTP);
+        }
+        return;
+    }
+
     int vt = vt_active_index();
     uint32_t next = (head[vt] + 1) % BUFFER_SIZE;
     if (next != tail[vt]) {

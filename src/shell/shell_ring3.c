@@ -792,10 +792,14 @@ static int cmd_bg(int argc, char *argv[]) {
         printf("Usage: bg <pid>\n");
         return -1;
     }
-    /* The kernel has a single foreground slot: backgrounding pid means
-     * giving the slot back to this shell when pid holds it. */
-    if (proc_foreground() == (pid_t)pid)
-        proc_set_foreground(getpid());
+    /* The kernel has a single foreground slot per vt: `bg` only makes
+     * sense for the process actually holding it. Anything else is
+     * already background — report that instead of a fake success. */
+    if (proc_foreground() != (pid_t)pid) {
+        printf("Process %d is not in the foreground\n", pid);
+        return -1;
+    }
+    proc_set_foreground(getpid());
     printf("Process %d output is hidden\n", pid);
     return 0;
 }
