@@ -433,10 +433,14 @@ void vga_text_reset_scroll(int vt) {
 }
 
 /* ---- screen snapshot (text mode) ----
- * Layout: [u16 cursor_row][u16 cursor_col][u16 scroll_row][u16 pad]
+ * Layout: [u16 cursor_row][u16 cursor_col][u16 scroll_row]
+ *         [u16 cursor_enabled<<8 | current_color]
  *         followed by 80*25 u16 cells of the visible window.
  * Active vt reads the CRTC window inside the video-RAM ring; an
- * inactive vt reads its private 25-row text_cells copy. */
+ * inactive vt reads its private 25-row text_cells copy. The color and
+ * cursor-enable bits matter because a fullscreen child may have hidden
+ * the cursor or changed attributes and never restored them (Ctrl+Z
+ * bypasses its SIGINT handler). */
 
 uint32_t vga_screen_save_size(void) {
     return 8U + (uint32_t)VGA_WIDTH * VGA_HEIGHT * sizeof(uint16_t);
@@ -459,7 +463,8 @@ int vga_screen_save(int vt, uint8_t *buf) {
     hdr[0] = ctx->cursor_row;
     hdr[1] = ctx->cursor_col;
     hdr[2] = ctx->scroll_row;
-    hdr[3] = 0;
+    hdr[3] = (uint16_t)((uint16_t)ctx->current_color |
+                        (ctx->cursor_enabled ? 0x100U : 0U));
     memcpy(buf + 8, vga_screen_cells(vt, ctx),
            (uint32_t)VGA_WIDTH * VGA_HEIGHT * sizeof(uint16_t));
     return 0;
@@ -480,10 +485,13 @@ int vga_screen_restore(int vt, const uint8_t *buf) {
     if (ctx->scroll_row > VT_RING_MAX_SCROLL) {
         ctx->scroll_row = VT_RING_MAX_SCROLL;
     }
+    ctx->current_color = (uint8_t)(hdr[3] & 0xFFU);
+    ctx->cursor_enabled = (hdr[3] & 0x100U) ? 1 : 0;
     memcpy(vga_screen_cells(vt, ctx), buf + 8,
            (uint32_t)VGA_WIDTH * VGA_HEIGHT * sizeof(uint16_t));
     if (vt == vt_active_index()) {
         vga_apply_start(ctx);
+        vga_apply_cursor_shape(ctx);
         vga_update_cursor(ctx);
     }
     return 0;
