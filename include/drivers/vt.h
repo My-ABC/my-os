@@ -63,3 +63,12 @@ int vt_shell_alive(int vt);
 int vt_needs_ring0_fallback(void);
 
 #endif
+
+/* Screen snapshot: vt_screen_save() captures the vt's visible screen
+ * (framebuffer pixels under VBE, the 80x25 cell window plus cursor and
+ * scroll offset in text mode) into a per-vt kernel buffer. Called
+ * automatically when a process is granted the vt foreground; userspace
+ * can also invoke it via SYS_IO/IO_SCREEN_SAVE. vt_screen_restore()
+ * writes the snapshot back (returns -1 when none exists). */
+int vt_screen_save(int vt);
+int vt_screen_restore(int vt);

@@ -54,3 +54,18 @@ need cursor control or raw key input.
   dimensions in character cells.
 - **Returns**: `0` on success, `<0` on error.
 - **Details**: Wraps `IO_CONSOLE_INFO`.
+
+## `int con_save_screen(void)` / `int con_restore_screen(void)`
+
+- **Parameters**: none.
+- **Returns**: `0` on success, `<0` on error (`con_restore_screen`
+  returns `<0` when no snapshot exists for this terminal).
+- **Details**: Wrap `IO_SCREEN_SAVE`/`IO_SCREEN_RESTORE`. The kernel
+  keeps a per-vt snapshot of the visible screen — framebuffer pixels
+  under VBE, the 80x25 cell window plus cursor and scroll offset in
+  text mode — and refreshes it automatically whenever a process is
+  granted the vt foreground (`PROC_EXEC`, `PROC_SET_FG`,
+  `PROC_RUN_DEMO`, `PROC_RUN_USERCODE`). A shell therefore only needs
+  `con_restore_screen()` when it regains the console after a
+  foreground child exits or is backgrounded (e.g. via Ctrl+Z), which
+  is exactly what shell3 does.

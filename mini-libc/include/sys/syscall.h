@@ -25,6 +25,8 @@
 #define IO_GETCHAR_NB  8
 #define IO_CURSOR_HIDE 9
 #define IO_CURSOR_SHOW 10
+#define IO_SCREEN_SAVE    11
+#define IO_SCREEN_RESTORE 12
 
 /* SYS_TIME sub-operations */
 #define TIME_GET    1

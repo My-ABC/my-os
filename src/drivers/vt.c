@@ -2,6 +2,7 @@
 #include "vga.h"
 #include "vbe.h"
 #include "ring3.h"
+#include "heap.h"
 #include "pmm.h"
 #include "paging.h"
 #include "string.h"
@@ -46,6 +47,9 @@ struct vt_state {
     uint32_t next_retry_tick;/* earliest pit tick for a transient retry */
     uint16_t text_cells[VT_VGA_CELLS];
     uint8_t *fb;
+    uint8_t *scr_buf;        /* lazily allocated screen snapshot */
+    uint32_t scr_cap;        /* allocated size of scr_buf */
+    int scr_valid;           /* scr_buf holds a usable snapshot */
 };
 
 static struct vt_state vts[VT_COUNT];
@@ -326,4 +330,58 @@ void vt_init(void) {
             }
         }
     }
+}
+
+/* ---- screen snapshot orchestration ----
+ * The snapshot is per-vt kernel memory (allocated lazily on first
+ * save) so a fullscreen child can take over the display and the
+ * shell can later restore its exact frame — including cursor and
+ * (text mode) scroll position. IRQs are masked while copying so an
+ * IRQ0 tick cannot preempt a half-copied framebuffer. */
+
+int vt_screen_save(int vt) {
+    uint32_t size;
+    uint32_t flags;
+    int rc;
+    if (vt < 0 || vt >= VT_COUNT) {
+        return -1;
+    }
+    size = vbe_available() ? vbe_screen_save_size()
+                           : vga_screen_save_size();
+    if (size == 0) {
+        return -1;
+    }
+    if (vts[vt].scr_cap < size) {
+        uint8_t *nb = kmalloc(size);
+        if (nb == 0) {
+            return -1;
+        }
+        if (vts[vt].scr_buf != 0) {
+            kfree(vts[vt].scr_buf);
+        }
+        vts[vt].scr_buf = nb;
+        vts[vt].scr_cap = size;
+    }
+    flags = vt_irq_save();
+    rc = vbe_available() ? vbe_screen_save(vt, vts[vt].scr_buf)
+                         : vga_screen_save(vt, vts[vt].scr_buf);
+    vt_irq_restore(flags);
+    if (rc == 0) {
+        vts[vt].scr_valid = 1;
+    }
+    return rc;
+}
+
+int vt_screen_restore(int vt) {
+    uint32_t flags;
+    int rc;
+    if (vt < 0 || vt >= VT_COUNT || vts[vt].scr_buf == 0 ||
+        !vts[vt].scr_valid) {
+        return -1;
+    }
+    flags = vt_irq_save();
+    rc = vbe_available() ? vbe_screen_restore(vt, vts[vt].scr_buf)
+                         : vga_screen_restore(vt, vts[vt].scr_buf);
+    vt_irq_restore(flags);
+    return rc;
 }

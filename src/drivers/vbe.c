@@ -2,6 +2,7 @@
 #include "ascii_font.h"
 #include "paging.h"
 #include "serial.h"
+#include "string.h"
 #include "vt.h"
 
 #define VBE_FRAMEBUFFER_ADDRESS 0xE0000000U
@@ -600,5 +601,49 @@ int vbe_blue_screen(void) {
     }
     vbe_select(vt_render_index());
     vbe_fill_blue(&vbe_state);
+    return 0;
+}
+/* ---- screen snapshot ----
+ * Layout: [struct vbe_ctx][framebuffer pixels]. The pixel area covers
+ * the whole scanout window (pitch * height bytes); the ctx copy keeps
+ * cursor position, colors and visibility so the terminal resumes
+ * exactly where the snapshot was taken. */
+
+uint32_t vbe_screen_save_size(void) {
+    if (!vbe_state.valid) {
+        return 0;
+    }
+    return (uint32_t)sizeof(struct vbe_ctx) + vbe_scanout_bytes();
+}
+
+int vbe_screen_save(int vt, uint8_t *buf) {
+    volatile uint8_t *target;
+    if (!vbe_state.valid || buf == 0) {
+        return -1;
+    }
+    if (vt < 0 || vt >= VT_COUNT) vt = VT_FALLBACK;
+    target = (volatile uint8_t *)vt_vbe_target(vt);
+    if (target == 0) {
+        return -1;
+    }
+    memcpy(buf, &vbe_ctxs[vt], sizeof(struct vbe_ctx));
+    memcpy(buf + sizeof(struct vbe_ctx), (const void *)target,
+           vbe_scanout_bytes());
+    return 0;
+}
+
+int vbe_screen_restore(int vt, const uint8_t *buf) {
+    volatile uint8_t *target;
+    if (!vbe_state.valid || buf == 0) {
+        return -1;
+    }
+    if (vt < 0 || vt >= VT_COUNT) vt = VT_FALLBACK;
+    target = (volatile uint8_t *)vt_vbe_target(vt);
+    if (target == 0) {
+        return -1;
+    }
+    memcpy(&vbe_ctxs[vt], buf, sizeof(struct vbe_ctx));
+    memcpy((void *)target, buf + sizeof(struct vbe_ctx),
+           vbe_scanout_bytes());
     return 0;
 }

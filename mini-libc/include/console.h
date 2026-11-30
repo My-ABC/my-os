@@ -31,4 +31,9 @@ int con_cursor_show(void);
 /* console size in character cells; returns 0 or <0 */
 int con_size(uint16_t *rows, uint16_t *cols);
 
+/* save/restore the vt screen snapshot kept by the kernel; restore
+ * returns -1 when no snapshot exists for this terminal. */
+int con_save_screen(void);
+int con_restore_screen(void);
+
 #endif /* _MINI_LIBC_CONSOLE_H */

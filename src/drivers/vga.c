@@ -1,5 +1,6 @@
 #include "stdint.h"
 #include "stddef.h"
+#include "string.h"
 #include "vga.h"
 #include "vbe.h"
 #include "vt.h"
@@ -429,6 +430,63 @@ void vga_text_reset_scroll(int vt) {
     if (vt == vt_active_index() && !vbe_available()) {
         vga_apply_start(&vga_ctxs[vt]);
     }
+}
+
+/* ---- screen snapshot (text mode) ----
+ * Layout: [u16 cursor_row][u16 cursor_col][u16 scroll_row][u16 pad]
+ *         followed by 80*25 u16 cells of the visible window.
+ * Active vt reads the CRTC window inside the video-RAM ring; an
+ * inactive vt reads its private 25-row text_cells copy. */
+
+uint32_t vga_screen_save_size(void) {
+    return 8U + (uint32_t)VGA_WIDTH * VGA_HEIGHT * sizeof(uint16_t);
+}
+
+static uint16_t *vga_screen_cells(int vt, struct vga_ctx *ctx) {
+    if (vt == vt_active_index()) {
+        return (uint16_t *)VGA_MEMORY + ctx->scroll_row * VGA_WIDTH;
+    }
+    return vt_text_target(vt);
+}
+
+int vga_screen_save(int vt, uint8_t *buf) {
+    struct vga_ctx *ctx;
+    uint16_t *hdr = (uint16_t *)buf;
+    if (vt < 0 || vt >= VT_COUNT || buf == 0 || vbe_available()) {
+        return -1;
+    }
+    ctx = &vga_ctxs[vt];
+    hdr[0] = ctx->cursor_row;
+    hdr[1] = ctx->cursor_col;
+    hdr[2] = ctx->scroll_row;
+    hdr[3] = 0;
+    memcpy(buf + 8, vga_screen_cells(vt, ctx),
+           (uint32_t)VGA_WIDTH * VGA_HEIGHT * sizeof(uint16_t));
+    return 0;
+}
+
+int vga_screen_restore(int vt, const uint8_t *buf) {
+    struct vga_ctx *ctx;
+    const uint16_t *hdr = (const uint16_t *)buf;
+    if (vt < 0 || vt >= VT_COUNT || buf == 0 || vbe_available()) {
+        return -1;
+    }
+    ctx = &vga_ctxs[vt];
+    /* Restore scroll state first so the cell write below lands inside
+     * the same ring window the snapshot was taken from. */
+    ctx->scroll_row = hdr[2];
+    ctx->cursor_row = hdr[0];
+    ctx->cursor_col = hdr[1];
+    if (ctx->scroll_row > VT_RING_MAX_SCROLL) {
+        ctx->scroll_row = VT_RING_MAX_SCROLL;
+    }
+    memcpy(vga_screen_cells(vt, ctx), buf + 8,
+           (uint32_t)VGA_WIDTH * VGA_HEIGHT * sizeof(uint16_t));
+    if (vt == vt_active_index()) {
+        vga_apply_start(ctx);
+        vga_update_cursor(ctx);
+    }
+    return 0;
 }
 
 // 终端切换后由 vt.c 调用：把硬件光标寄存器对准新可见终端的光标。

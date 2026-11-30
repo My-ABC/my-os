@@ -16,6 +16,7 @@
 #include "pit.h"
 #include "elf.h"
 #include "fs_lock.h"
+#include "vt.h"
 
 #define USER_BLOCK_MAGIC 0x55534552U
 #define SYSFS_MAX_FDS 8U
@@ -658,6 +659,12 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                     return 0;
                 case IO_CONSOLE_INFO:
                     return ((uint32_t)vga_rows() << 16) | vga_columns();
+                case IO_SCREEN_SAVE:
+                    return vt_screen_save((int)ring3_current_vt()) == 0
+                               ? 0U : (uint32_t)-1;
+                case IO_SCREEN_RESTORE:
+                    return vt_screen_restore((int)ring3_current_vt()) == 0
+                               ? 0U : (uint32_t)-1;
                 default:
                     return (uint32_t)-1;
             }
@@ -808,12 +815,18 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                         return fg != 0U && ring3_set_background(fg) == 0
                                ? 0 : (uint32_t)-1;
                     }
+                    /* Snapshot the target vt's screen before the new
+                     * foreground owner starts drawing over it. */
+                    vt_screen_save(ring3_pid_vt(a1));
                     return ring3_set_foreground(a1) == 0 ? 0 : (uint32_t)-1;
                 case PROC_EXEC: {
                     char path[SYSFS_PATH_MAX];
                     if (sysfs_resolve_path(a1, path, sizeof(path)) != 0) {
                         return (uint32_t)-1;
                     }
+                    /* Snapshot the caller vt's screen before the child
+                     * takes the foreground and clears/draws over it. */
+                    vt_screen_save((int)ring3_current_vt());
                     uint8_t *image = (uint8_t *)kmalloc(FAT32_MAX_FILE_SIZE);
                     if (image == 0) return (uint32_t)-1;
                     uint32_t size = 0;
@@ -826,6 +839,7 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                 case PROC_RUN_DEMO: {
                     uint32_t size =
                         (uint32_t)(elf_demo_end - elf_demo_start);
+                    vt_screen_save((int)ring3_current_vt());
                     return elf_run(elf_demo_start, size) == 0
                            ? 0U : (uint32_t)-1;
                 }
@@ -840,6 +854,7 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                         paging_mm_release(mm);
                         return (uint32_t)-1;
                     }
+                    vt_screen_save((int)ring3_current_vt());
                     return ring3_schedule_mm(user_entry, mm, 0U, 0U, 1,
                                              (int)ring3_current_vt()) == 0
                            ? 0U : (uint32_t)-1;

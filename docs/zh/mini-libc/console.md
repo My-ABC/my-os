@@ -47,3 +47,16 @@
   单元格数）。
 - **返回值**：成功返回 `0`，失败返回 `< 0`。
 - **详细说明**：封装 `IO_CONSOLE_INFO`。
+
+## `int con_save_screen(void)` / `int con_restore_screen(void)`
+
+- **参数**：无。
+- **返回值**：成功返回 `0`，失败返回 `<0`（该终端没有快照时
+  `con_restore_screen` 返回 `<0`）。
+- **详细说明**：分别封装 `IO_SCREEN_SAVE`/`IO_SCREEN_RESTORE`。内核
+  按 vt 保存可见屏幕快照——VBE 下为帧缓冲像素，文本模式为 80x25
+  单元格窗口加光标与滚动偏移——并在每次把 vt 前台授予某进程时
+  （`PROC_EXEC`、`PROC_SET_FG`、`PROC_RUN_DEMO`、`PROC_RUN_USERCODE`）
+  自动刷新。因此 shell 只需在重新拿回控制台时调用
+  `con_restore_screen()`——例如前台子进程退出或被 Ctrl+Z 转入后台后
+  ——shell3 正是这样使用的。

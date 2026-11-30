@@ -71,3 +71,9 @@ void vga_text_reset_scroll(int vt);
 void vga_console_switched(void);
 
 #endif
+/* Screen snapshot for text mode (returns -1 under VBE). Buffer layout:
+ * [u16 cursor_row][u16 cursor_col][u16 scroll_row][u16 pad] + 80*25 u16
+ * cells of the visible window. */
+uint32_t vga_screen_save_size(void);
+int vga_screen_save(int vt, uint8_t *buf);
+int vga_screen_restore(int vt, const uint8_t *buf);

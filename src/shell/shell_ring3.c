@@ -330,6 +330,12 @@ static void discard_line(char *line, int *length, int *cursor,
     line[0] = '\0';
 }
 
+/* Set whenever another process owned the vt foreground during this
+ * read_line session; consumed once when the shell regains it, so the
+ * screen snapshot is restored exactly once per takeover — not on every
+ * subsequent prompt (which would erase command output). */
+static int screen_takeover;
+
 static void read_line(char *line, int size) {
     int length = 0;
     int cursor = 0;
@@ -342,12 +348,20 @@ static void read_line(char *line, int size) {
         int other_fg = fg_is_other();
         if (!other_fg) {
             if (!origin_valid && length == 0) {
+                if (screen_takeover) {
+                    screen_takeover = 0;
+                    /* The child may have cleared/redrawn the whole
+                     * screen; restore the snapshot the kernel took
+                     * when the foreground changed hands. */
+                    con_restore_screen();
+                }
                 reclaim_foreground();
                 print_prompt();
                 if (con_cursor_get(&origin_row, &origin_col) == 0)
                     origin_valid = 1;
             }
         } else {
+            screen_takeover = 1;
             origin_valid = 0;
         }
 

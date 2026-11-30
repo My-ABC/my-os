@@ -26,3 +26,9 @@ uint32_t vbe_scanout_bytes(void);
 void vbe_console_switched(void);
 
 #endif
+/* Screen snapshot for vt.c: buffer layout is [struct vbe_ctx (opaque)]
+ * followed by pitch*height framebuffer bytes. save_size() returns the
+ * required size (0 when VBE is unavailable). */
+uint32_t vbe_screen_save_size(void);
+int vbe_screen_save(int vt, uint8_t *buf);
+int vbe_screen_restore(int vt, const uint8_t *buf);

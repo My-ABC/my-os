@@ -27,6 +27,8 @@
 #define IO_GETCHAR_NB 8  // 非阻塞读键：无键返回 0（仅前台进程）
 #define IO_CURSOR_HIDE 9  // 隐藏光标（VGA: CRTC 0x0A bit5；VBE: 停止绘制）
 #define IO_CURSOR_SHOW 10 // 显示光标
+#define IO_SCREEN_SAVE    11 // 保存当前 vt 屏幕+光标到内核快照（无参数）
+#define IO_SCREEN_RESTORE 12 // 恢复快照（无参数；无快照返回 -1）
 
 // SYS_TIME 子操作
 #define TIME_GET    1   // 返回 Unix 时间戳（UTC）

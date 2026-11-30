@@ -38,3 +38,16 @@ int con_size(uint16_t *rows, uint16_t *cols) {
     *cols = (uint16_t)(rc & 0xFFFF);
     return 0;
 }
+
+/* Snapshot/restore the current virtual terminal's screen (pixels under
+ * VBE, the visible 80x25 cell window plus cursor in text mode). The
+ * kernel keeps the snapshot per-vt and refreshes it automatically
+ * whenever a process is granted the foreground, so a shell only needs
+ * con_restore_screen() when it regains the console. */
+int con_save_screen(void) {
+    return syscall0(SYS_IO, IO_SCREEN_SAVE) == 0 ? 0 : -1;
+}
+
+int con_restore_screen(void) {
+    return syscall0(SYS_IO, IO_SCREEN_RESTORE) == 0 ? 0 : -1;
+}
