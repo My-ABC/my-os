@@ -1,8 +1,9 @@
 # `signal.h` — signals
 
-Over `SYS_SIG`. The kernel implements three signals:
+Over `SYS_SIG`. The kernel implements four signals:
 `SIGINT` (catchable, delivered on Ctrl+C), `SIGKILL`
-(uncatchable, always fatal), and `SIGTSTP` (catchable,
+(uncatchable, always fatal), `SIGCONT` (catchable, ignore by
+default; sent when the process regains the vt foreground), and `SIGTSTP` (catchable,
 delivered on Ctrl+Z — default action backgrounds the process). There is no `sigprocmask`/`sigaction`
 mask support — `signal()` is the whole interface.
 
@@ -17,6 +18,7 @@ typedef void (*sig_t)(int);
 #define SIG_IGN ((sig_t)1)
 
 #define SIGINT  2
+#define SIGCONT 18
 #define SIGKILL 9
 #define SIGTSTP 20
 #define NSIG    32
@@ -29,7 +31,7 @@ typedef void (*sig_t)(int);
 - **Parameters**: `sig` — signal number; `func` — handler function,
   `SIG_DFL` (default), or `SIG_IGN` (ignore).
 - **Returns**: previous disposition, or `SIG_ERR` on error.
-- **Details**: `SIGINT` and `SIGTSTP` are catchable; installing a
+- **Details**: `SIGINT`, `SIGCONT` and `SIGTSTP` are catchable; installing a
   handler or `SIG_IGN` for `SIGKILL` fails. A caught handler runs on the user
   stack with a cdecl frame (`[esp]=restorer`, `[esp+4]=sig`), so a
   plain `void handler(int sig)` works; returning from it resumes
@@ -40,7 +42,7 @@ typedef void (*sig_t)(int);
 ### `int kill(pid_t pid, int sig)`
 
 - **Parameters**: `pid` — target process; `sig` — `SIGINT`,
-  `SIGKILL`, or `SIGTSTP`.
+  `SIGKILL`, `SIGCONT`, or `SIGTSTP`.
 - **Returns**: `0` on success, `< 0` on error (`ESRCH` for dead/ bad
   pid).
 - **Details**: `SIGKILL` is uncatchable and fatal. Signals are

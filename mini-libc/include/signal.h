@@ -6,10 +6,12 @@
 
 /* mini-libc signal interface over the SYS_SIG ABI.
  *
- * The kernel implements three signals: SIGINT (catchable,
- * delivered on Ctrl+C), SIGKILL (uncatchable, always fatal), and
- * SIGTSTP (catchable, Ctrl+Z — default action backgrounds the
- * process by releasing the vt foreground slot).
+ * The kernel implements four signals: SIGINT (catchable,
+ * delivered on Ctrl+C), SIGKILL (uncatchable, always fatal),
+ * SIGCONT (catchable, ignore-by-default, sent when the process
+ * regains the vt foreground), and SIGTSTP (catchable, Ctrl+Z —
+ * default action backgrounds the process by releasing the vt
+ * foreground slot).
  * There is no sigprocmask/sigaction mask support — signal() is the
  * whole interface.
  *
@@ -28,6 +30,7 @@ typedef void (*sig_t)(int);
 
 #define SIGINT  2
 #define SIGKILL 9
+#define SIGCONT 18
 #define SIGTSTP 20
 #define NSIG    32
 

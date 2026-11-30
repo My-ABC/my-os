@@ -122,10 +122,22 @@ static void on_sigint(int sig) {
     _exit(130);
 }
 
+/* Ctrl+Z / fg handoff: the shell restores its own screen snapshot
+ * while we are backgrounded, so our last-drawn frame no longer
+ * matches the display. prev[][] must be invalidated or the diff
+ * renderer would skip redrawing walls/food that are actually gone. */
+static volatile int need_full_redraw;
+
+static void on_sigcont(int sig) {
+    (void)sig;
+    need_full_redraw = 1;
+}
+
 int main(void) {
     int c;
     srand((unsigned)time(0));
     signal(SIGINT, on_sigint);
+    signal(SIGCONT, on_sigcont);
     con_cursor_hide();
     len = 3;
     sx[0] = W / 2; sy[0] = H / 2;
@@ -135,6 +147,10 @@ int main(void) {
     memset(prev, 0, sizeof(prev));   /* 强制首帧全量绘制 */
     build_frame();
     while (!over) {
+        if (need_full_redraw) {
+            need_full_redraw = 0;
+            memset(prev, 0, sizeof(prev));
+        }
         c = kbhit();
         if (c == 'w' || c == 'W') { if (dy == 0) { dx = 0; dy = -1; } }
         else if (c == 's' || c == 'S') { if (dy == 0) { dx = 0; dy = 1; } }

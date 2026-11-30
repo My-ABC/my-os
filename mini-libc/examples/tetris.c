@@ -133,6 +133,17 @@ static void on_sigint(int sig) {
     _exit(130);
 }
 
+/* Ctrl+Z / fg handoff: the shell restores its own screen snapshot
+ * while we are backgrounded, so the display no longer matches sh[].
+ * Invalidate the shadow buffer or flush() would skip redrawing cells
+ * that are actually gone. */
+static volatile int need_full_redraw;
+
+static void on_sigcont(int sig) {
+    (void)sig;
+    need_full_redraw = 1;
+}
+
 static unsigned long drop_us(void) {
     /* 初始 500ms，每满 5 行消 -50ms，下限 80ms */
     long us = 500000L - (lines / 5) * 50000L;
@@ -431,11 +442,16 @@ int main(void) {
 
     con_clear();                 /* 只在开局清屏一次 */
     signal(SIGINT, on_sigint);
+    signal(SIGCONT, on_sigcont);
     con_cursor_hide();
     build_canvas();
     flush();                     /* sh 全 0 → 首帧整画布画出 */
 
     while (!over && !quit) {
+        if (need_full_redraw) {
+            need_full_redraw = 0;
+            memset(sh, 0, sizeof(sh));
+        }
         /* 排空键盘缓冲：每 tick 最多处理 32 个按键 */
         for (drained = 0; drained < 32; ++drained) {
             c = getchar_nb();

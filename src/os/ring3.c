@@ -483,6 +483,12 @@ int ring3_set_foreground(uint32_t pid) {
              processes[i].state == RING3_PROCESS_SLEEPING)) {
             foreground_pid[processes[i].vt] = pid;
             irq_restore(flags);
+            /* POSIX-style SIGCONT: the process just came back to the
+             * foreground — fullscreen apps use it to learn the screen
+             * was restored and a full redraw is needed. Default action
+             * ignores it, so shells and line-mode programs are
+             * unaffected. */
+            ring3_signal_send(pid, SIGCONT);
             return 0;
         }
     }

@@ -7,10 +7,12 @@
 /* Implemented signal numbers; other values are reserved */
 #define SIGINT    2
 #define SIGKILL   9
+#define SIGCONT   18  /* sent when a process is granted the vt foreground;
+                        default action ignores it (like POSIX continue) */
 #define SIGTSTP   20   /* Ctrl+Z: default action returns the vt foreground
                         slot to the parent (background); catchable */
 #define SIG_VALID(sig) ((sig) == SIGINT || (sig) == SIGKILL || \
-                        (sig) == SIGTSTP)
+                        (sig) == SIGCONT || (sig) == SIGTSTP)
 
 #define NSIG      32
 
@@ -20,8 +22,8 @@
 /* Signals that cannot be caught, blocked, or ignored */
 #define SIG_UNCATCHABLE(sig) ((sig) == SIGKILL)
 
-/* Signals whose default action is to be ignored (none yet) */
-#define SIG_DEFAULT_IGNORE(sig) (0)
+/* Signals whose default action is to be ignored */
+#define SIG_DEFAULT_IGNORE(sig) ((sig) == SIGCONT)
 
 /* ring3.c signal API (implemented there because it owns process state) */
 int  ring3_signal_send(uint32_t pid, uint32_t sig);

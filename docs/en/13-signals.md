@@ -5,19 +5,20 @@ Signal numbers are defined in `include/os/signal.h`.
 
 ## Signal numbers
 
-Three signals are implemented so far; other numbers in the 1–31
+Four signals are implemented so far; other numbers in the 1–31
 range are reserved:
 
 | Number | Name | Default action |
 |--------|------|----------------|
 | 2 | `SIGINT` | terminate (sent by Ctrl+C) |
 | 9 | `SIGKILL` | terminate, cannot be caught or blocked |
+| 18 | `SIGCONT` | ignore (sent by `ring3_set_foreground` when a process regains the vt foreground — fullscreen apps use it to trigger a full redraw after the shell restored its screen snapshot) |
 | 20 | `SIGTSTP` | background: release the vt foreground slot (sent by Ctrl+Z) |
 
 `NSIG` is 32 so the pending/blocked bitmasks and handler table have
 room to grow. `SIG_DFL` (0) selects the default action and `SIG_IGN`
 (1) ignores the signal. `SIGKILL` is uncatchable
-(`SIG_UNCATCHABLE`); there are no ignore-by-default signals yet.
+(`SIG_UNCATCHABLE`); `SIGCONT` is the only ignore-by-default signal.
 
 ## Per-process state
 

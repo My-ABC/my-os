@@ -1,7 +1,8 @@
 # `signal.h` — 信号
 
-基于 `SYS_SIG`。内核实现三个信号：`SIGINT`（可捕获，Ctrl+C 投递）、`SIGKILL`
-（不可捕获，必然致命）和 `SIGTSTP`（可捕获，Ctrl+Z 投递——
+基于 `SYS_SIG`。内核实现四个信号：`SIGINT`（可捕获，Ctrl+C 投递）、`SIGKILL`
+（不可捕获，必然致命）、`SIGCONT`（可捕获，默认忽略；进程重新获得
+vt 前台时投递）和 `SIGTSTP`（可捕获，Ctrl+Z 投递——
 默认动作将进程转入后台）。没有
 `sigprocmask`/`sigaction` 屏蔽支持——`signal()` 就是全部接口。
 
@@ -16,6 +17,7 @@ typedef void (*sig_t)(int);
 #define SIG_IGN ((sig_t)1)
 
 #define SIGINT  2
+#define SIGCONT 18
 #define SIGKILL 9
 #define SIGTSTP 20
 #define NSIG    32
@@ -28,7 +30,7 @@ typedef void (*sig_t)(int);
 - **参数**：`sig` — 信号编号；`func` — 处理函数、`SIG_DFL`
   （默认）或 `SIG_IGN`（忽略）。
 - **返回值**：先前的处置方式；失败返回 `SIG_ERR`。
-- **详细说明**：`SIGINT` 和 `SIGTSTP` 可捕获；为 `SIGKILL` 安装
+- **详细说明**：`SIGINT`、`SIGCONT` 和 `SIGTSTP` 可捕获；为 `SIGKILL` 安装
   处理函数或 `SIG_IGN` 会失败。捕获的处理函数在用户栈上以 cdecl 帧运行
   （`[esp]=restorer`、`[esp+4]=sig`），因此普通的
   `void handler(int sig)` 即可；处理函数返回后自动恢复被中断的

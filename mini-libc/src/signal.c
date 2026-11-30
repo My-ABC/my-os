@@ -11,8 +11,9 @@ static sig_t handlers[NSIG];
 sig_t signal(int sig, sig_t func) {
     if (sig <= 0 || sig >= NSIG || func == SIG_ERR)
         return SIG_ERR;
-    /* kernel: SIGINT/SIGTSTP catchable; SIGKILL always fatal */
-    if (sig == SIGKILL || (sig != SIGINT && sig != SIGTSTP))
+    /* kernel: SIGINT/SIGCONT/SIGTSTP catchable; SIGKILL always fatal */
+    if (sig == SIGKILL ||
+        (sig != SIGINT && sig != SIGCONT && sig != SIGTSTP))
         return SIG_ERR;
 
     sig_t old = handlers[sig];
