@@ -131,6 +131,9 @@ static volatile int need_full_redraw;
 static void on_sigcont(int sig) {
     (void)sig;
     need_full_redraw = 1;
+    /* The screen snapshot restored the shell's cursor-visible state;
+     * games hide it again for the duration of play. */
+    con_cursor_hide();
 }
 
 int main(void) {

@@ -641,6 +641,17 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                     return (uint32_t)(uint8_t)c;
                 }
                 case IO_CLEAR:
+                    /* Display ops follow foreground ownership like
+                     * IO_WRITE: a backgrounded game keeps calling
+                     * con_cursor_set/con_clear in its loop, and without
+                     * this gate it would keep moving the shared vt
+                     * cursor (or wiping the shell's restored screen). */
+                    if (ring3_current_pid() == 0U ||
+                        ring3_current_pid() !=
+                            ring3_foreground_pid_vt(
+                                (int)ring3_current_vt())) {
+                        return 0;
+                    }
                     vga_clear();
                     return 0;
                 case IO_CURSOR_GET: {
@@ -649,13 +660,23 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                     return ((uint32_t)row << 16) | col;
                 }
                 case IO_CURSOR_SET:
+                    if (ring3_current_pid() == 0U ||
+                        ring3_current_pid() !=
+                            ring3_foreground_pid_vt(
+                                (int)ring3_current_vt())) {
+                        return 0;
+                    }
                     vga_set_cursor((uint16_t)a1, (uint16_t)a2);
                     return 0;
                 case IO_CURSOR_HIDE:
-                    vga_set_cursor_visible(0);
-                    return 0;
                 case IO_CURSOR_SHOW:
-                    vga_set_cursor_visible(1);
+                    if (ring3_current_pid() == 0U ||
+                        ring3_current_pid() !=
+                            ring3_foreground_pid_vt(
+                                (int)ring3_current_vt())) {
+                        return 0;
+                    }
+                    vga_set_cursor_visible(op == IO_CURSOR_SHOW);
                     return 0;
                 case IO_CONSOLE_INFO:
                     return ((uint32_t)vga_rows() << 16) | vga_columns();
