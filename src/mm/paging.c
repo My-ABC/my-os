@@ -135,17 +135,21 @@ void paging_flush_tlb(uint32_t virtual_addr) {
     __asm__ volatile("invlpg (%0)" : : "r"(virtual_addr) : "memory");
 }
 
-void paging_map_page(uint32_t virtual_addr, uint64_t physical_addr,
-                     uint32_t flags) {
+/* Returns 1 on success, 0 on failure. Callers that go on to dereference
+ * the virtual address (kernel heap, VBE framebuffer, ACPI tables) must
+ * check this — a failed map leaves the VA unmapped and the next access
+ * is a kernel page fault. */
+int paging_map_page(uint32_t virtual_addr, uint64_t physical_addr,
+                    uint32_t flags) {
     virtual_addr &= ~(PAGE_SIZE - 1U);
     physical_addr &= ~(uint64_t)(PAGE_SIZE - 1U);
     if (physical_addr >= PMM_PHYSICAL_CEILING) {
         serial_print("[PAGING] Refusing physical address at/above 64 GiB\n");
-        return;
+        return 0;
     }
     if (!paging_is_user_address(virtual_addr) && (flags & PAGE_USER) != 0U) {
         serial_print("[PAGING] Refusing user mapping in kernel address space\n");
-        return;
+        return 0;
     }
 
     uint32_t pdpt_index = (virtual_addr >> 30) & 3U;
@@ -156,7 +160,7 @@ void paging_map_page(uint32_t virtual_addr, uint64_t physical_addr,
     uint32_t eflags = paging_disable_interrupts();
     if ((pde->value & PAE_PRESENT) == 0U) {
         paging_restore_interrupts(eflags);
-        if (!paging_alloc_page_table(&table_phys)) return;
+        if (!paging_alloc_page_table(&table_phys)) return 0;
         eflags = paging_disable_interrupts();
     }
     if ((pde->value & PAE_PRESENT) == 0U) {
@@ -166,7 +170,7 @@ void paging_map_page(uint32_t virtual_addr, uint64_t physical_addr,
     }
     if ((pde->value & PAE_PRESENT) == 0U) {
         paging_restore_interrupts(eflags);
-        return;
+        return 0;
     }
     if ((flags & PAGE_USER) != 0U) pde->value |= PAE_USER;
 
@@ -175,14 +179,14 @@ void paging_map_page(uint32_t virtual_addr, uint64_t physical_addr,
     if ((pde->value & PAE_PAGE_SIZE) != 0U) {
         paging_restore_interrupts(eflags);
         serial_print("[PAGING] Refusing map over 2 MiB large page\n");
-        return;
+        return 0;
     }
 
     struct page_table *pt =
         (struct page_table *)paging_map_physical(paging_entry_physical(pde->value));
     if (pt == NULL) {
         paging_restore_interrupts(eflags);
-        return;
+        return 0;
     }
     /* Refuse to overwrite a live PTE: silently replacing it would leak
      * the old physical page and hide double-map bugs in callers. */
@@ -190,7 +194,7 @@ void paging_map_page(uint32_t virtual_addr, uint64_t physical_addr,
         paging_unmap_physical();
         paging_restore_interrupts(eflags);
         serial_print("[PAGING] Refusing to overwrite existing PTE\n");
-        return;
+        return 0;
     }
     pt->entries[pt_index].value = (physical_addr & PAE_ADDRESS_MASK) |
         PAE_PRESENT |
@@ -199,6 +203,7 @@ void paging_map_page(uint32_t virtual_addr, uint64_t physical_addr,
     paging_unmap_physical();
     paging_flush_tlb(virtual_addr);
     paging_restore_interrupts(eflags);
+    return 1;
 }
 
 void paging_unmap_page(uint32_t virtual_addr) {

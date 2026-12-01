@@ -124,21 +124,35 @@ static void vbe_put_pixel(uint32_t x, uint32_t y, uint32_t color) {
     vbe_store_pixel(pixel, color);
 }
 
-static void vbe_map_framebuffer(const struct vbe_state *state) {
+/* Maps the scanout window page by page. Returns 1 on success; on any
+ * failure it unmaps the pages already mapped (the frames are device
+ * memory owned by the firmware — nothing is freed to the PMM) and
+ * returns 0 so the caller can keep VBE disabled. */
+static int vbe_map_framebuffer(const struct vbe_state *state) {
     /* pitch*height in 64-bit; the mapping must not reach the VT
      * framebuffer backing window at 0xE8000000. */
     uint64_t span = (uint64_t)state->pitch * state->height;
     if (VBE_FRAMEBUFFER_ADDRESS + span > 0xE8000000ULL) {
         serial_print("[VBE] framebuffer span too large; not mapped\n");
-        return;
+        return 0;
     }
     uint32_t size = (uint32_t)span;
     uint32_t pages = (size + 0xFFFU) / 0x1000U;
+    uint32_t mapped = 0U;
     for (uint32_t page = 0; page < pages; page++) {
-        paging_map_page(VBE_FRAMEBUFFER_ADDRESS + page * 0x1000U,
-                        state->framebuffer + page * 0x1000U,
-                        PAGE_PRESENT | PAGE_WRITABLE);
+        if (paging_map_page(VBE_FRAMEBUFFER_ADDRESS + page * 0x1000U,
+                            state->framebuffer + page * 0x1000U,
+                            PAGE_PRESENT | PAGE_WRITABLE) == 0) {
+            while (mapped > 0U) {
+                --mapped;
+                paging_unmap_page(VBE_FRAMEBUFFER_ADDRESS + mapped * 0x1000U);
+            }
+            serial_print("[VBE] framebuffer map failed; staying in text mode\n");
+            return 0;
+        }
+        mapped++;
     }
+    return 1;
 }
 
 static void vbe_fill_blue(const struct vbe_state *state) {
@@ -561,8 +575,10 @@ int vbe_initialize(uint32_t multiboot_info_addr) {
         }
     }
 
+    if (!vbe_map_framebuffer(&vbe_state)) {
+        return -1;
+    }
     vbe_state.valid = 1;
-    vbe_map_framebuffer(&vbe_state);
 
     /* Per-terminal console defaults: white on black, cursor at origin. */
     for (int i = 0; i < VT_COUNT; ++i) {

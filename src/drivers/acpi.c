@@ -147,19 +147,22 @@ static void *acpi_physical_ptr(uint32_t physical_addr) {
     }
 
     uint32_t virtual_addr = KERNEL_VIRT_BASE + physical_addr - KERNEL_PHYS_BASE;
-    paging_map_page(virtual_addr & ~(PAGE_SIZE - 1U),
-                    physical_addr & ~(PAGE_SIZE - 1U),
-                    PAGE_PRESENT | PAGE_WRITABLE);
+    if (paging_map_page(virtual_addr & ~(PAGE_SIZE - 1U),
+                        physical_addr & ~(PAGE_SIZE - 1U),
+                        PAGE_PRESENT | PAGE_WRITABLE) == 0) {
+        return NULL;
+    }
     return (void *)(virtual_addr);
 }
 
 static struct sdt_header *acpi_map_table(uint32_t physical_addr) {
     struct sdt_header *header = (struct sdt_header *)acpi_physical_ptr(physical_addr);
+    if (header == NULL) return NULL;
     uint32_t start = physical_addr & ~(PAGE_SIZE - 1U);
     uint32_t end = physical_addr + header->length;
 
     for (uint32_t address = start; address < end; address += PAGE_SIZE) {
-        acpi_physical_ptr(address);
+        if (acpi_physical_ptr(address) == NULL) return NULL;
     }
     return (struct sdt_header *)acpi_physical_ptr(physical_addr);
 }
@@ -217,7 +220,7 @@ static struct fadt* find_fadt_in(struct sdt_header* root, int pointer_size) {
         
         // 在1:1 4GB映射下，所有物理地址都应该已经映射
         struct sdt_header* table = acpi_map_table(address);
-        if (mem_equal(table->signature, "FACP", 4)) {
+        if (table != NULL && mem_equal(table->signature, "FACP", 4)) {
             return (struct fadt*)table;
         }
     }
@@ -234,7 +237,7 @@ static struct fadt* find_fadt(void) {
         uint32_t xsdt_addr = (uint32_t)rsdp->xsdt_address;
         // 在1:1 4GB映射下，所有物理地址都应该已经映射
         struct sdt_header* xsdt = acpi_map_table(xsdt_addr);
-        if (mem_equal(xsdt->signature, "XSDT", 4)) {
+        if (xsdt != NULL && mem_equal(xsdt->signature, "XSDT", 4)) {
             struct fadt* fadt = find_fadt_in(xsdt, 8);
             if (fadt != NULL) {
                 return fadt;
@@ -248,7 +251,7 @@ static struct fadt* find_fadt(void) {
     uint32_t rsdt_addr = rsdp->rsdt_address;
     // 在1:1 4GB映射下，所有物理地址都应该已经映射
     struct sdt_header* rsdt = acpi_map_table(rsdt_addr);
-    if (!mem_equal(rsdt->signature, "RSDT", 4)) {
+    if (rsdt == NULL || !mem_equal(rsdt->signature, "RSDT", 4)) {
         return NULL;
     }
     return find_fadt_in(rsdt, 4);
@@ -264,6 +267,9 @@ static int acpi_find_s5(struct fadt *fadt, uint8_t *sleep_type) {
     }
 
     struct sdt_header *dsdt = acpi_map_table(dsdt_addr);
+    if (dsdt == NULL) {
+        return 0;
+    }
     uint8_t *data = (uint8_t *)dsdt + sizeof(struct sdt_header);
     uint32_t length = dsdt->length - sizeof(struct sdt_header);
 
@@ -328,7 +334,12 @@ static int acpi_reset_via_fadt(void) {
         outb((uint16_t)address, reset_value);
         return 1;
     } else if (reset_reg->address_space == ACPI_ADDRESS_SPACE_MEMORY) {
-        *(volatile uint8_t*)acpi_physical_ptr(address) = reset_value;
+        volatile uint8_t *target =
+            (volatile uint8_t *)acpi_physical_ptr(address);
+        if (target == NULL) {
+            return 0;
+        }
+        *target = reset_value;
         return 1;
     }
 
@@ -379,12 +390,23 @@ void acpi_reboot(void) {
     }
 }
 
+static void acpi_restore_interrupts(uint32_t eflags) {
+    if ((eflags & 0x200U) != 0U) {
+        __asm__ volatile ("sti" : : : "memory");
+    }
+}
+
 void acpi_shutdown(void) {
-    __asm__ volatile ("cli");
+    /* cli for the whole probe, but every "not supported" early return
+     * must hand interrupts back — the ring-0 shell calls this directly
+     * and would otherwise hang with IRQs off forever. */
+    uint32_t saved_eflags;
+    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(saved_eflags) : : "memory");
 
     struct fadt* fadt = find_fadt();
     if (fadt == NULL) {
         serial_print("[ACPI] FADT not found, shutdown not supported\n");
+        acpi_restore_interrupts(saved_eflags);
         return;
     }
 
@@ -408,7 +430,9 @@ void acpi_shutdown(void) {
             pm1a_cnt = (uint32_t)fadt->x_pm1a_cnt_blk.address;
         } else if (fadt->x_pm1a_cnt_blk.address_space == ACPI_ADDRESS_SPACE_MEMORY) {
             use_memory_space = 1;
-            memory_address = (uint32_t)acpi_physical_ptr((uint32_t)fadt->x_pm1a_cnt_blk.address);
+            void *pm1a_ptr =
+                acpi_physical_ptr((uint32_t)fadt->x_pm1a_cnt_blk.address);
+            memory_address = pm1a_ptr != NULL ? (uint32_t)pm1a_ptr : 0U;
         }
     }
 
@@ -420,15 +444,18 @@ void acpi_shutdown(void) {
 
     if (!acpi_find_s5(fadt, &s5_type)) {
         serial_print("[ACPI] S5 not found in DSDT\n");
+        acpi_restore_interrupts(saved_eflags);
         return;
     }
     serial_print("[ACPI] S5 SLP_TYP=");
     serial_print_dec(s5_type);
     serial_putchar('\n');
 
-    if (pm1a_cnt == 0 && !use_memory_space) {
+    if ((pm1a_cnt == 0 && !use_memory_space) ||
+        (use_memory_space && memory_address == 0U)) {
         serial_print("[ACPI] PM1a control block address is zero\n");
         serial_print("[ACPI] Try using: qemu-system-i386 -machine q35 -kernel myos.bin -serial stdio\n");
+        acpi_restore_interrupts(saved_eflags);
         return;
     }
 

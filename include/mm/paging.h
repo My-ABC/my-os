@@ -75,8 +75,9 @@ void paging_unmap_physical(void);
 // 获取页目录地址
 uint32_t paging_get_page_directory(void);
 
-// 映射虚拟地址到物理地址
-void paging_map_page(uint32_t virtual_addr, uint64_t physical_addr, uint32_t flags);
+// 映射虚拟地址到物理地址；返回 1 成功，0 失败（页表分配失败、
+// 物理地址越界、PTE 已被占用等）
+int paging_map_page(uint32_t virtual_addr, uint64_t physical_addr, uint32_t flags);
 
 // 解除页映射
 void paging_unmap_page(uint32_t virtual_addr);

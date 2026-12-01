@@ -288,16 +288,35 @@ static int vt_alloc_fb(int vt) {
     uint32_t base = VT_FB_BASE + (uint32_t)vt * vt_fb_stride;
     if (size == 0U || vt_fb_stride == 0U ||
         base + vt_fb_stride > VT_FB_LIMIT) return -1;
+    uint32_t mapped = 0U;
     for (uint32_t p = 0; p < pages; ++p) {
         uint64_t phys = pmm_alloc_page();
-        if (phys == 0U) return -1;
-        paging_map_page(base + p * PAGE_SIZE, phys,
-                        PAGE_PRESENT | PAGE_WRITABLE);
+        if (phys == 0U) goto fb_fail;
+        if (paging_map_page(base + p * PAGE_SIZE, phys,
+                           PAGE_PRESENT | PAGE_WRITABLE) == 0) {
+            pmm_free_page(phys);
+            goto fb_fail;
+        }
+        mapped++;
     }
     vts[vt].fb = (uint8_t *)base;
     vts[vt].fb_ready = 1;
     memset(vts[vt].fb, 0, size);
     return 0;
+
+fb_fail:
+    /* Roll back the pages already mapped so a later retry starts clean
+     * and the leaked frames return to the PMM. */
+    while (mapped > 0U) {
+        --mapped;
+        uint32_t va = base + mapped * PAGE_SIZE;
+        uint64_t phys = paging_get_page_physical(va);
+        paging_unmap_page(va);
+        if (phys != 0U) {
+            pmm_free_page(phys & ~(uint64_t)(PAGE_SIZE - 1U));
+        }
+    }
+    return -1;
 }
 
 void vt_init(void) {

@@ -37,7 +37,12 @@ static void highmem_qemu_test(void) {
         goto halt;
     }
 
-    paging_map_page(virtual_address, physical, PAGE_PRESENT | PAGE_WRITABLE);
+    if (paging_map_page(virtual_address, physical,
+                        PAGE_PRESENT | PAGE_WRITABLE) == 0) {
+        serial_print("[HIGHMEM] FAIL: page table allocation failed\n");
+        pmm_free_page(physical);
+        goto halt;
+    }
     if (paging_get_page_physical(virtual_address) != physical) {
         serial_print("[HIGHMEM] FAIL: PAE mapping did not resolve to allocated frame\n");
         paging_unmap_page(virtual_address);
@@ -165,7 +170,10 @@ void kmain(uint32_t multiboot_info) {
         uint32_t info_page = multiboot_info & ~(PAGE_SIZE - 1U);
         uint64_t info_end = (uint64_t)multiboot_info + 128U;
         for (uint64_t page = info_page; page < info_end; page += PAGE_SIZE) {
-            paging_map_page((uint32_t)page, page, PAGE_PRESENT | PAGE_WRITABLE);
+            /* Low 4 MiB is already identity-mapped; a 0 return here
+             * just means the PTE existed — nothing to do. */
+            (void)paging_map_page((uint32_t)page, page,
+                                  PAGE_PRESENT | PAGE_WRITABLE);
         }
     }
 
@@ -227,14 +235,18 @@ void kmain(uint32_t multiboot_info) {
     }
 
     uint64_t test_phys = pmm_alloc_page();
-    paging_map_page(0x00800000U, test_phys,
-                    PAGE_PRESENT | PAGE_WRITABLE);
-    uint32_t *test_ptr = (uint32_t *)0x00800000;
-    *test_ptr = 0x12345678;
-    serial_print("Write succeeded!\n");
-    serial_printf("ptr value: %d\n", *test_ptr);
-    paging_unmap_page(0x00800000U);
-    pmm_free_page(test_phys);
+    if (paging_map_page(0x00800000U, test_phys,
+                        PAGE_PRESENT | PAGE_WRITABLE) == 0) {
+        serial_print("[PAGING] self-test map failed; skipping write test\n");
+        pmm_free_page(test_phys);
+    } else {
+        uint32_t *test_ptr = (uint32_t *)0x00800000;
+        *test_ptr = 0x12345678;
+        serial_print("Write succeeded!\n");
+        serial_printf("ptr value: %d\n", *test_ptr);
+        paging_unmap_page(0x00800000U);
+        pmm_free_page(test_phys);
+    }
 
     vga_print_info("Remapping PIC...");
     pic_remap();

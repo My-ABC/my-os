@@ -92,10 +92,11 @@ void paging_unmap_page(uint32_t address) {
     (void)address;
 }
 
-void paging_map_page(uint32_t virtual_addr, uint64_t physical_addr, uint32_t flags) {
+int paging_map_page(uint32_t virtual_addr, uint64_t physical_addr, uint32_t flags) {
     (void)virtual_addr;
     (void)physical_addr;
     (void)flags;
+    return 1;
 }
 
 uint64_t pmm_alloc_page(void) {

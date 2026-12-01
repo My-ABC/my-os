@@ -125,22 +125,20 @@ static void *heap_map_new(uint32_t pages, uint32_t size) {
         return 0;
     }
 
-    for (uint32_t page = 0; page < pages; ++page) {
+    uint32_t page = 0U;
+    for (page = 0U; page < pages; ++page) {
         uint64_t physical = pmm_alloc_page();
         if (physical == 0U) {
-            while (page > 0U) {
-                --page;
-                uint32_t virtual_addr = address + page * PAGE_SIZE;
-                uint64_t physical_addr = paging_get_page_physical(virtual_addr);
-                paging_unmap_page(virtual_addr);
-                if (physical_addr != 0U) {
-                    pmm_free_page(physical_addr & ~(uint64_t)(PAGE_SIZE - 1U));
-                }
-            }
-            return 0;
+            goto map_fail;
         }
-        paging_map_page(address + page * PAGE_SIZE, physical,
-                        PAGE_PRESENT | PAGE_WRITABLE);
+        if (paging_map_page(address + page * PAGE_SIZE, physical,
+                           PAGE_PRESENT | PAGE_WRITABLE) == 0) {
+            /* Page-table allocation failed: unmap/free the pages
+             * already mapped, release this frame, and let kmalloc
+             * return NULL instead of writing to an unmapped VA. */
+            pmm_free_page(physical);
+            goto map_fail;
+        }
     }
 
     struct heap_block *block = (struct heap_block *)address;
@@ -152,6 +150,18 @@ static void *heap_map_new(uint32_t pages, uint32_t size) {
     block->prev = 0;
     heap_next = address + mapping_size;
     return (void *)(address + sizeof(struct heap_block));
+
+map_fail:
+    while (page > 0U) {
+        --page;
+        uint32_t virtual_addr = address + page * PAGE_SIZE;
+        uint64_t physical_addr = paging_get_page_physical(virtual_addr);
+        paging_unmap_page(virtual_addr);
+        if (physical_addr != 0U) {
+            pmm_free_page(physical_addr & ~(uint64_t)(PAGE_SIZE - 1U));
+        }
+    }
+    return 0;
 }
 
 void *kmalloc(size_t size) {
