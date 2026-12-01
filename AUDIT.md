@@ -151,11 +151,11 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 - 修复：`mm_ensure_pt`/`paging_map_physical` 任一失败走 `mm_fail`——释放已分配的 PT 页、清空 slot、`in_use=0`，继续尝试下一个槽位；全部失败返回 NULL。不会再发出缺低半映射的半成品 mm。
 
-### P2-9 `vt_alloc_fb` 中途 `pmm_alloc_page` 失败会泄漏已映射页，且 `fb_ready` 仍可能置位 ⬜
+### P2-9 `vt_alloc_fb` 中途分配失败会泄漏已映射页，且映射失败不回滚 ⬜
 
-`src/drivers/vt.c:262-278`：循环映射 backing store 时，失败直接 `return -1`，已映射的物理页既未记录也未回收；`vts[vt].fb_ready` 只在全部成功后置 1，但部分映射页仍留在页表中成为无主内存。
+`src/drivers/vt.c:285-300`：若 `pmm_alloc_page` 中途失败，函数直接返回，之前已映射的物理页既未记录也未回收；该分支发生在 `fb_ready` 置位前，因此 `fb_ready` 不会因此错误置位。另因 `paging_map_page` 无返回状态且调用方不验证映射，映射失败也未触发回滚，最终 `memset` 可能写入未映射的 backing store 并造成内核页故障。
 
-建议：失败路径按已映射页数 unmap+free；或先按 `pages` 预留/提交成功再置 `fb_ready`。
+建议：失败路径按已映射页数 unmap+free；验证映射全部成功后再置 `fb_ready`。
 
 ### P2-10 扫描码集 2 的修饰/锁定键释放处理顺序错误 ⬜
 
