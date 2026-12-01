@@ -1,9 +1,9 @@
 # MyOS 代码审计报告（P0–P3）
 
-- 审计基线：第八轮 @ `af37f1a`（`f2b7fef..HEAD`，1 个提交：R7 修复落地复核）；前轮基线第七轮 @ `f2b7fef`（`376e474..f2b7fef`，11 个提交）；更早基线第四~六轮 @ `8ff7dca`（第三轮基线 `syscall.c`/mini-libc 专项；前两轮基线 `feature/vt-f1-f2` @ `b1989bf`、`9dee583`）
-- 范围：第八轮覆盖 `af37f1a` 全部变更（R7-N1 `vga_screen_restore` scroll_row、R7-N2 `IO_SCREEN_SAVE/RESTORE` 前台门控 + `PROC_SET_FG` 自授权跳过快照、R7-N3 `vt_screen_save/restore` cli 临界区、`ring3_foreground_release` 补发 SIGCONT、Ctrl+Z 无前台 COM1 日志、shell_ring3 reclaim/restore 顺序）+ `vt.c`/`vga.c`/`syscall.c`/`ring3.c`/`heap.c`/`signal.h`/docs 交叉核对
-- 方法：按 `.github/agents/my-os-kernel.agent.md` 的架构约束逐文件核对；对照 `regs.h`/`interrupt.asm`/`idt.c` 栈帧契约、VT/串口/KMAP/PDE 复用/内存所有权/syscall 用户指针边界逐项验证；第二轮复核 P1-3/P1-4 修复正确性，并对照 `elf_demo.asm`/`shell3.elf` 程序头验证 ELF 装载页权限路径；第四轮对照 `pmm.c` 的 Multiboot 索引表、`linker.ld`/`nm` 符号地址与 QEMU CRTC 行为逐项验证新引导/滚屏路径；第八轮逐条复核 R7 修复正确性并回归检查 cli 临界区/信号投递上下文
-- 验证：前七轮中第四~七轮运行 `make build`+`make test`（47 项通过），均未运行 QEMU；第八轮运行 `make build`（通过）与 `make test`（47/47 通过）。均未运行 `make test-qemu`
+- 最新审计基线：第十轮 @ `58fd3e6`（对该提交的全仓实现代码审查；本轮仅更新本报告）
+- 历史审计：第九轮复审 `65cc5b7` 信号栈与 trampoline 边界；第八轮复审 `af37f1a` 的 VT/前台门控修复；更早轮次及修复状态见下文历史记录
+- 范围与方法：按 `.github/agents/my-os-kernel.agent.md` 架构约束审查 boot/汇编入口、headers、`src/`、mini-libc 与测试覆盖；跟踪内存映射/所有权、Ring 3/syscall、FAT32/ATA、VT/VBE、ACPI 等跨层调用与错误路径，并与既有审计项逐一比对
+- 验证：`make build`、`make test`（47/47）、`make test-qemu` 均通过；另运行 `make test-qemu-highmem`，QEMU 成功分配、映射、读写校验并释放 4 GiB 以上物理页。测试通过不覆盖本轮列出的固件异常、单 FAT 卷及 I/O/OOM 故障注入路径
 
 ## 严重度定义
 
@@ -766,3 +766,59 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 - **ELF trampoline 冲突**：`elf32_load` 在遍历 `PT_LOAD` 时拒绝与 `[USER_SIG_TRAMPOLINE, USER_SIG_TRAMPOLINE + PAGE_SIZE)` 相交的段，返回专用错误 `-9` 并记录诊断，避免后续映射阶段产生误导性的通用加载/调度失败。
 - **回归测试**：新增 `forgesp.elf`，验证伪造 `useresp` 后进程被终止、handler 未执行且内核/Shell 仍可用；新增 `tramp.elf`，验证占用 trampoline 页的段被明确拒绝。
 - **验证**：`make test` 47/47 通过；`make test-qemu` 全部通过，包含上述两个新增场景。
+
+---
+
+## 第十轮全仓审计（基线 `58fd3e6`）
+
+本轮审查当前 `dev` 基线的完整实现代码，并复核既有未关闭项。没有修改内核实现；以下问题均为源代码审查发现，现有测试未对相应异常输入或故障条件做注入。
+
+### P1（可能导致数据损坏、系统失去响应或内核 panic）
+
+#### R10-P1-1 `fat_set_cluster` 在单 FAT 卷上把 FAT 副本写入数据区 ⬜
+
+`src/fs/fat32_core.c:66-82,148-170`：挂载逻辑接受 BPB `Number of FATs` 为 1 或 2，但没有保存该数量；`fat_set_cluster` 每次更新 FAT 项后都无条件把同一扇区写到 `sector + sectors_per_fat`。当卷只有一份 FAT 时，这个地址落在数据区起始处，而非第二份 FAT。分配或释放簇链因此会覆盖数据区扇区；若根目录或文件数据位于被覆盖簇，目录/文件内容会损坏。现有 FAT32 镜像使用两份 FAT，未覆盖该合法卷布局。
+
+建议：保留并检查 FAT 数量，仅在确实存在第二份 FAT 时更新副本；并为单 FAT 镜像添加读写回归测试。
+
+#### R10-P1-2 FAT 链接失败被忽略，覆盖写仍提交完整文件大小 ⬜
+
+`src/fs/fat32.c:98-105`：写入多簇文件时忽略 `fat_set_cluster(current, next)` 的返回值。若 FAT 扇区读取/写入失败，新簇不会接到已有链尾，但代码仍继续写剩余簇并更新目录项中的完整文件大小。目录项由此指向不完整链，后续读取可能失败或只读到部分内容，未链接的簇也会遗留。该路径与 R10-P1-1 相互独立；现有 ATA 测试替身总是成功，QEMU 集成测试没有磁盘写失败注入。
+
+建议：链接失败时停止提交目录项并回收新链（同时保留/报告回收失败）；加入可注入 ATA 失败的测试。
+
+#### R10-P1-3 不支持关机时 `acpi_shutdown` 返回前没有恢复中断 ⬜
+
+`src/drivers/acpi.c:382-432`：函数入口执行 `cli`；找不到 FADT、DSDT 中没有 `_S5_` 或 PM1a 控制块地址为零时会直接返回，未恢复调用前的 EFLAGS。Ring 0 shell 的 `cmd_shutdown` 直接调用该函数（`src/shell/shell.c:200-203`），所以在不支持 ACPI S5 的固件上，命令返回后键盘 IRQ 不再处理，shell 表现为卡死。正常 QEMU 固件支持关机，现有测试不覆盖这些返回路径。
+
+建议：保存并恢复原中断状态；只有成功进入不可返回的关机/重启流程才保持中断关闭。
+
+#### R10-P1-4 内核堆忽略页映射失败，低内存时可能写入未映射地址并 panic ⬜
+
+`src/mm/heap.c:120-154`：`heap_map_new` 分配数据物理页后调用无返回状态的 `paging_map_page`，随后立即在虚拟地址写入堆块头。若映射所需页表分配失败，`paging_map_page` 会直接返回（`src/mm/paging.c:157-160`），堆代码仍解引用未映射地址并触发内核页故障。可达条件包括：heap 扩展跨入尚无页表的 PDE，且剩余物理页不足以同时分配数据页与页表页。现有 OOM 集成场景覆盖 Ring 3 堆，不覆盖该内核堆边界。
+
+建议：让映射操作返回明确状态；逐页验证映射，失败时回滚本次已映射页与物理页并让 `kmalloc` 返回失败。
+
+### P2（边界健壮性/错误传播）
+
+#### R10-P2-1 VBE framebuffer 映射失败未向初始化调用方报告 ⬜
+
+`src/drivers/vbe.c:127-143,564-565`：`vbe_map_framebuffer` 在跨度超出 framebuffer 窗口时只打印日志并返回；逐页调用 `paging_map_page` 也没有检测映射是否成功。调用方却先将 `vbe_state.valid` 置为 1，再无条件继续初始化并返回成功。后续 `vbe_available()` 因而报告可用，console/VGA 绘制可能访问未映射的 `0xE0000000` 区域并触发页故障。既有 P3-7 关于 framebuffer span 无上限/可覆盖 VT 窗口的描述已过时：当前有 64 位 span 上限检查；本项关注的是拒绝/映射失败后仍标记为有效。
+
+建议：映射函数返回成功/失败，逐页确认映射；任何失败均回滚已映射页并让 VBE 初始化失败、回退文本模式。
+
+#### R10-P2-2 ACPI 表长度和 AML `_S5_` 解析边界未充分校验 ⬜
+
+`src/drivers/acpi.c:144-165,210-222,257-289`：`acpi_map_table` 在验证表头长度前就读取并据此映射表；`find_fadt_in`/`acpi_find_s5` 对长度直接减去结构头大小，未先确认长度下限，且 AML package/整数读取没有逐次验证仍在 DSDT 边界内。损坏或不符合预期的固件表可导致长度下溢、越界读取/映射，最终在关机/重启解析过程中触发内核页故障或异常扫描。旧 P3-11 将其作为可信固件前提下的加固建议；全仓复核确认这是可导致系统失效的边界，提升为 P2。
+
+建议：校验 SDT 最小/最大长度、地址加法溢出及完整性后再映射；解析 `_S5_` 时对每个 package 长度和对象访问做 DSDT 范围检查。
+
+### 历史项状态订正
+
+- 旧 P3-7 的 framebuffer span 窗口检查已实现，但映射失败未传播的问题仍开放，见 R10-P2-1。
+- 旧 P2-9 的 `vt_alloc_fb`：物理页分配中途失败会泄漏此前映射页；该分支在 `fb_ready` 置位前返回，因此“失败后仍置位”的旧描述不准确。另有 `paging_map_page` 映射失败未检查的独立错误路径。
+- 旧第六轮 FAT32 复核曾笼统称“含备份 FAT 的偏移与边界无误”；该结论未覆盖单 FAT 卷，现由 R10-P1-1 更正。其余已有未关闭项仍按原状态保留，不能视为本轮回归测试已验证。
+
+### 本轮结论
+
+在当前测试所覆盖的默认 QEMU/双 FAT 镜像/正常内存条件下，构建与测试通过；但 R10-P1-1 至 P1-4 是高优先级修复项，应优先处理。P1-3/P1-4 及 ACPI 边界风险主要影响不支持或异常固件/资源耗尽条件；P1-1/P1-2 直接影响 FAT 数据完整性。审计未执行故障注入或真实硬件验证。
