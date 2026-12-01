@@ -1,9 +1,9 @@
 # MyOS 代码审计报告（P0–P3）
 
-- 审计基线：第七轮 @ `f2b7fef`（`376e474..HEAD`，11 个提交）；前轮基线第四~六轮 @ `8ff7dca`（第三轮基线 `syscall.c`/mini-libc 专项；前两轮基线 `feature/vt-f1-f2` @ `b1989bf`、`9dee583`）
-- 范围：第四轮覆盖 `4b54769..HEAD` 全部变更（VGA CRTC 硬件滚动环、VGA/VBE 光标显隐、`IO_CURSOR_HIDE/SHOW`、mini-libc `rand` RDRAND/RDSEED、snake 差异重绘、`make examples`/`superdisk`/`boot.img` 链路）+ **`boot/bootloader.asm` 首次全量审计**（538 行两级 MBR 引导器，两轮基线时尚不存在）+ `Makefile`/`linker.ld`/`pmm.c`/`kernel.c`/`vt.c`/`vga.c`/`vbe.c`/`syscall.c` 交叉核对
-- 方法：按 `.github/agents/my-os-kernel.agent.md` 的架构约束逐文件核对；对照 `regs.h`/`interrupt.asm`/`idt.c` 栈帧契约、VT/串口/KMAP/PDE 复用/内存所有权/syscall 用户指针边界逐项验证；第二轮复核 P1-3/P1-4 修复正确性，并对照 `elf_demo.asm`/`shell3.elf` 程序头验证 ELF 装载页权限路径；第四轮对照 `pmm.c` 的 Multiboot 索引表、`linker.ld`/`nm` 符号地址与 QEMU CRTC 行为逐项验证新引导/滚屏路径
-- 验证：前六轮为文档审计未改代码（第四~六轮运行 `make build`+`make test` 47 项通过，未运行 QEMU）；第七轮已运行 `make build`（通过）与 `make test`（47 项通过）。均未运行 `make test-qemu`
+- 审计基线：第八轮 @ `af37f1a`（`f2b7fef..HEAD`，1 个提交：R7 修复落地复核）；前轮基线第七轮 @ `f2b7fef`（`376e474..f2b7fef`，11 个提交）；更早基线第四~六轮 @ `8ff7dca`（第三轮基线 `syscall.c`/mini-libc 专项；前两轮基线 `feature/vt-f1-f2` @ `b1989bf`、`9dee583`）
+- 范围：第八轮覆盖 `af37f1a` 全部变更（R7-N1 `vga_screen_restore` scroll_row、R7-N2 `IO_SCREEN_SAVE/RESTORE` 前台门控 + `PROC_SET_FG` 自授权跳过快照、R7-N3 `vt_screen_save/restore` cli 临界区、`ring3_foreground_release` 补发 SIGCONT、Ctrl+Z 无前台 COM1 日志、shell_ring3 reclaim/restore 顺序）+ `vt.c`/`vga.c`/`syscall.c`/`ring3.c`/`heap.c`/`signal.h`/docs 交叉核对
+- 方法：按 `.github/agents/my-os-kernel.agent.md` 的架构约束逐文件核对；对照 `regs.h`/`interrupt.asm`/`idt.c` 栈帧契约、VT/串口/KMAP/PDE 复用/内存所有权/syscall 用户指针边界逐项验证；第二轮复核 P1-3/P1-4 修复正确性，并对照 `elf_demo.asm`/`shell3.elf` 程序头验证 ELF 装载页权限路径；第四轮对照 `pmm.c` 的 Multiboot 索引表、`linker.ld`/`nm` 符号地址与 QEMU CRTC 行为逐项验证新引导/滚屏路径；第八轮逐条复核 R7 修复正确性并回归检查 cli 临界区/信号投递上下文
+- 验证：前七轮中第四~七轮运行 `make build`+`make test`（47 项通过），均未运行 QEMU；第八轮运行 `make build`（通过）与 `make test`（47/47 通过）。均未运行 `make test-qemu`
 
 ## 严重度定义
 
@@ -660,7 +660,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P1
 
-#### R7-N1 `vga_screen_restore` 向非活动 vt 写入非零 `scroll_row`，复活 R4-N1 的 `text_cells` 越界写 ⬜
+#### R7-N1 `vga_screen_restore` 向非活动 vt 写入非零 `scroll_row`，复活 R4-N1 的 `text_cells` 越界写 ✅（`af37f1a`）
 
 `src/drivers/vga.c` `vga_screen_restore`：无条件执行 `ctx->scroll_row = hdr[2]`（仅钳到 `VT_RING_MAX_SCROLL`）。R4-N1 的不变式是"**非活动 vt 的 `scroll_row` 恒为 0**"——`vga_putchar` 对所有 vt 都用 `(scroll_row + cursor_row) * 80 + col` 索引，非活动 vt 的目标是仅 2000 cell 的 `text_cells`，`scroll_row>0` 即越界写进 `vts[]`/相邻 BSS（与 R4-N1 同机制）。`vt_do_switch` 只在**切入**时 `vga_text_reset_scroll(target)`，并不能阻止 restore 在非活动期间重新写入非零值。
 
@@ -670,7 +670,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P2
 
-#### R7-N2 `IO_SCREEN_SAVE`/`IO_SCREEN_RESTORE` 未做前台归属门控，后台进程可覆写快照/重绘可见屏 ⬜
+#### R7-N2 `IO_SCREEN_SAVE`/`IO_SCREEN_RESTORE` 未做前台归属门控，后台进程可覆写快照/重绘可见屏 ✅（`af37f1a`）
 
 `src/os/syscall.c:683-688`：两个新 op 直接调 `vt_screen_save/restore`，没有像 `IO_CLEAR`/`IO_CURSOR_SET`/`IO_CURSOR_HIDE/SHOW`（本轮刚补的门控，`:649-678`）那样校验 `ring3_current_pid() == ring3_foreground_pid_vt(current_vt)`。后果：
 
@@ -680,7 +680,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 修复：两个 case 复用同一前台判定（`pid==0 || pid!=foreground_pid_vt` → 返回 0/-1）。注意门控按**本 vt 前台**而非活动 vt 判定，与既有 IO_WRITE/IO_CLEAR 语义一致；R7-N1 的 scroll_row 问题仍需单独修（前台进程在非活动 vt 上 restore 同样触发）。
 
-#### R7-N3 `vt_screen_save` 的 `scr_buf` 扩容/释放序列在 IRQ 使能下执行，与并发 save/restore 存在 double-free/UAF 窗口 ⬜
+#### R7-N3 `vt_screen_save` 的 `scr_buf` 扩容/释放序列在 IRQ 使能下执行，与并发 save/restore 存在 double-free/UAF 窗口 ✅（`af37f1a`，残留 P3 见 R8-N2）
 
 `src/drivers/vt.c:351-372`：`kmalloc → kfree(旧 scr_buf) → scr_buf=nb → scr_cap=size` 整段在 `vt_irq_save()`（cli）**之外**。IRQ0 可在指令间抢占：
 
@@ -713,3 +713,42 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 - **shell 层**：`screen_takeover` 每次易主置 1、空行收回时消费一次（不每 prompt 恢复）、`reclaim_foreground` 仅在 `proc_foreground()<0` 时调用避免每次 prompt 打 PROC_SET_FG；`cmd_bg` 改为"非前台 pid 显式报错"修掉了 FB-2 的假成功（跨 vt fg 仍未校验，FB-2 条目保持 ⬜）；`path_absolute`/`path_is_cwd_or_ancestor` 的 `.`/`..` 折叠、`/` 边界前缀比较、根特判逐路径核对正确（含 `rm -f .`/`..`/`/`、cwd 内外、超长 fail-open 见 P3#5）。
 - **mini-libc**：`signal()` 放行 SIGCONT/SIGTSTP、`on_sigcont` 置 `need_full_redraw`+`memset(prev/sh,0)` 强制全量重绘、`con_save/restore_screen` 走 `syscall0(SYS_IO,…)` 与 ABI 一致；snake/tetris 的 diff/shadow 失效逻辑正确。
 - **验证**：`make build` 通过；`make test` 47/47 通过（含更新后的 GDT 选择子契约）。未运行 `make test-qemu`。
+
+---
+
+## 第八轮复审（`af37f1a`：R7 修复落地复核）
+
+第八轮基线 `f2b7fef..HEAD`（`af37f1a`，1 个提交）：R7-N1/N2/N3 修复 + `ring3_foreground_release` 补发 SIGCONT + Ctrl+Z 无前台 COM1 日志 + shell_ring3 reclaim/restore 顺序调整。编号沿用 R8-Nx。
+
+### 复核结论（本轮确认修复正确）
+
+- **R7-N1**：`vga_screen_restore` 改为 `ctx->scroll_row = (vt == vt_active_index()) ? hdr[2] : 0`（`src/drivers/vga.c:483`）——非活动 vt 恒 0，`text_cells` 2000-cell 越界写路径关闭；活动 vt 仍走 `VT_RING_MAX_SCROLL` 钳制，`vga_apply_start/cursor_shape/update_cursor` 仅活动 vt 执行，不变式恢复。
+- **R7-N2**：`IO_SCREEN_SAVE/RESTORE` 与 `IO_CLEAR`/`IO_CURSOR_*` 同一前台判定（pid==0 或非本 vt 前台 → -1，`src/os/syscall.c:683-698`）；内核态 `sys_call` 调用同样被拒（返回 -1、无副作用）。`shell_ring3 read_line` 改为先 `reclaim_foreground()` 再 `con_restore_screen()`（`src/shell/shell_ring3.c:351-362`）——自授权不重拍快照、门控在 fg 生效后才执行，`proc_foreground()<0`（fg==0 空窗）与 `fg==self`（自动回退）两条路径都能通过门控。
+- **R7-N3**：`vt_screen_save` 的 cap 检查/`kmalloc`/`kfree`/指针交换整体移入 `vt_irq_save` cli 区，`vt_screen_restore` 预检同步移入（`src/drivers/vt.c:356-391`）。`kmalloc`/`kfree`/`heap_*` 无内部锁也无睡眠点，cli 下执行安全（单 CPU，IRQ0 是唯一抢占源）；double-free/UAF 窗口关闭。
+- **SIGCONT 补发**：`ring3_foreground_release` 父回退成功时 `ring3_signal_send(parent, SIGCONT)`（`src/os/ring3.c:78`）；`ring3_signal_send` 自身 `irq_save`，可在 terminate/kill/kill_vt/signal_scan 的 cli 上下文安全嵌套调用；父进程限定 READY/RUNNING（SLEEPING 空窗为 R7 P3#4 已知残留）。
+- **Ctrl+Z 无前台**：ISR 内 `serial_print("[kbd] Ctrl+Z ignored: no foreground process")` 记 COM1，不再静默吞键（内核 shell 屏幕上仍无回显，观感不变；见观察项）。
+- **验证**：`make build` 通过；`make test` 47/47 通过。未运行 `make test-qemu`。
+
+### P3
+
+#### R8-N1 文档漂移：`af37f1a` 改变了 syscall 门控语义但未同步 docs/agent ⬜
+
+按 agent 工作流"syscall ABI 变更须同改 `04-syscall-abi.md`（双语）"，本提交未动任何文档：
+
+- `docs/{en,zh}/04-syscall-abi.md`：`IO_SCREEN_SAVE`/`IO_SCREEN_RESTORE` 两行未提"仅本 vt 前台进程可调用，后台/内核态返回 -1"；`PROC_SET_FG` 行未提"自授权（a1==调用者 pid）跳过屏幕快照"。
+- `docs/{en,zh}/13-signals.md`：`kill()` 仍写"仅接受 SIGINT/SIGKILL/SIGTSTP"（漏 SIGCONT，R7 P3#2 遗留）；SIGCONT 条目只写 `ring3_set_foreground` 为发送方，`ring3_foreground_release` 补发后描述不全。
+- `.github/agents/my-os-kernel.agent.md` 仓库地图仍写 ring3.c "only SIGINT/SIGKILL exist"——SIGTSTP/SIGCONT 自 `9407dc0`/`f2b7fef` 起已存在，agent 文件自身过期（工作流第 4 条要求同步）。
+
+#### R8-N2 `vt_screen_save` 的 `scr_valid=1` 仍在 cli 区外写入 ⬜
+
+`src/drivers/vt.c:372-374`：`vt_irq_restore(flags)` 之后才置 `scr_valid`。IRQ0 在间隙内可切到同 vt 上另一个已是前台的进程执行 `IO_SCREEN_RESTORE`，看到 `scr_buf` 已更新但 `scr_valid==0` → 返回一次 -1（快照实际有效）。后果仅为偶发一次恢复失败、无内存损坏；把该赋值移入 cli 区即可消除。
+
+#### R8-N3 SIGCONT 触发面扩大到"任何前台回退"（含子进程正常退出/被杀）⬜
+
+`ring3_foreground_release` 的父回退现在无条件补发 SIGCONT——不只 Ctrl+Z/SIGTSTP，子进程 `exit`/`kill`/致命信号死亡同样触发。装了 SIGCONT handler 的应用会在每次子进程被回收时收到通知（"重新获得控制台"语义成立，与 `ring3_set_foreground` 契约一致）；snake/tetris 不 spawn 子进程、shell3 未装 handler，实际无影响。记录备查；如需严格 POSIX 语义应区分 release 原因。
+
+### 观察项（不立项）
+
+- keyboard.c 新增 `serial_print` 位于 IRQ1 上下文：若内核正处于另一条 `serial_print` 中途被 IRQ1 抢占，两段输出会交错成乱码行——纯 COM1 日志观感问题；TX 等待有 `SERIAL_TX_TIMEOUT` 上限不会卡死。
+- `IO_SCREEN_SAVE/RESTORE` 门控返回 -1，而 `IO_CLEAR`/`IO_CURSOR_*` 门控返回 0——同类"后台丢弃"两种返回约定；前者有真实失败语义可辩护，仅记录不一致。
+- R7 P3#4 的 SLEEPING 父进程空窗仍在（回退仅认 READY/RUNNING）；R7 P3#5 的 Ctrl+Z 吞键策略不变（现已有 COM1 日志）；R7 P3#2 的 mini-libc `kill()` errno 映射与 `docs/*/13-signals.md` 信号集合不一致仍未修（并入 R8-N1）。
