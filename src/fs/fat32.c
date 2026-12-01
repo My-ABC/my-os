@@ -101,7 +101,13 @@ static int fat32_write_file_impl(const char *path, const void *buffer, uint32_t 
             return -1;
         }
         if (first == 0U) first = next;
-        else (void)fat_set_cluster(current, next);
+        else if (fat_set_cluster(current, next) != 0) {
+            /* Link failed: the new chain is not reachable from the
+             * directory entry anyway, so free it and abort rather
+             * than commit a file size pointing at an incomplete chain. */
+            (void)free_cluster_chain(first);
+            return -1;
+        }
         current = next;
 
         memset(g_cluster, 0, g_fs.cluster_size);

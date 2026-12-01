@@ -76,8 +76,12 @@ int fat_set_cluster(uint32_t cluster, uint32_t value) {
     if (ata_write_sectors(sector, 1U, g_sector) != 0) return -1;
 
     uint32_t backup = sector + g_fs.sectors_per_fat;
-    if (backup < g_fs.partition_lba + g_fs.total_sectors) {
-        ata_write_sectors(backup, 1U, g_sector);
+    /* Only a second FAT copy exists when BPB Number of FATs > 1; on a
+     * single-FAT volume this address lands in the data area and would
+     * corrupt file/dir contents. */
+    if (g_fs.num_fats > 1U &&
+        backup < g_fs.partition_lba + g_fs.total_sectors) {
+        if (ata_write_sectors(backup, 1U, g_sector) != 0) return -1;
     }
     return 0;
 }
@@ -166,6 +170,7 @@ int fat32_init(void) {
     g_fs.cluster_size = bytes_per_sector * sectors_per_cluster;
     if (g_fs.cluster_size > sizeof(g_cluster)) return -1;
     g_fs.sectors_per_fat = sectors_per_fat;
+    g_fs.num_fats = fat_count;
     g_fs.fat_start_lba = partition_lba + reserved;
     g_fs.first_data_lba = partition_lba + reserved + fat_count * sectors_per_fat;
     g_fs.root_cluster = root_cluster;

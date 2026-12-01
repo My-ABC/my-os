@@ -25,6 +25,7 @@ struct fat32_fs {
     uint32_t cluster_size;
     uint32_t root_cluster;
     uint32_t total_sectors;
+    uint32_t num_fats;
     uint8_t mounted;
 };
 
