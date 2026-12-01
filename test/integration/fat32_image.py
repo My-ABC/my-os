@@ -394,6 +394,26 @@ def create_test_disk(directory):
     )
     add_root_file(disk_path, "sigdemo.elf", sig_demo_path.read_bytes())
 
+    forgesp_demo_path = Path(directory) / "forgesp.elf"
+    subprocess.run(
+        ["nasm", "-f", "bin",
+         str(ROOT / "test" / "integration" / "forgesp_demo.asm"),
+         "-o", str(forgesp_demo_path)],
+        cwd=ROOT,
+        check=True,
+    )
+    add_root_file(disk_path, "forgesp.elf", forgesp_demo_path.read_bytes())
+
+    tramp_demo_path = Path(directory) / "tramp.elf"
+    subprocess.run(
+        ["nasm", "-f", "bin",
+         str(ROOT / "test" / "integration" / "tramp_demo.asm"),
+         "-o", str(tramp_demo_path)],
+        cwd=ROOT,
+        check=True,
+    )
+    add_root_file(disk_path, "tramp.elf", tramp_demo_path.read_bytes())
+
     for mode, filename in ((0, "stack.elf"), (1, "faultu.elf"),
                            (2, "faultp.elf"), (3, "oom.elf"),
                            (4, "kfault.elf")):

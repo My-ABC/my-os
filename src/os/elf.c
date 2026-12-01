@@ -44,6 +44,17 @@ int elf32_load(const void *image, uint32_t image_size,
             program->vaddr >= USER_MM_SPACE_LIMIT ||
             program->memsz > USER_MM_SPACE_LIMIT - program->vaddr) return -4;
         segment_end = program->vaddr + program->memsz;
+        /* The per-process sigreturn trampoline lives at a fixed user
+         * page; a PT_LOAD covering it would collide when the mm maps
+         * the trampoline (or silently shadow it). Reject up front with
+         * a dedicated error instead of the misleading generic -8 the
+         * page-map loop would produce further down. */
+        if (program->vaddr < USER_SIG_TRAMPOLINE + PAGE_SIZE &&
+            segment_end > USER_SIG_TRAMPOLINE) {
+            serial_print("[ELF] Refusing to load segment overlapping "
+                         "sigreturn trampoline\n");
+            return -9;
+        }
         if ((program->flags & ELF32_PF_X) != 0U &&
             header->entry >= program->vaddr && header->entry < segment_end) entry_ok = 1U;
         if (program->vaddr < image_start) image_start = program->vaddr;

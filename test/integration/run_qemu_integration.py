@@ -27,7 +27,11 @@ from page_fault_scenarios import (
     check_user_oom,
 )
 from ring3_scenarios import check_ring3_and_builtin_elf
-from signal_scenarios import check_signal_handler_delivery
+from signal_scenarios import (
+    check_elf_trampoline_reject,
+    check_signal_forged_useresp,
+    check_signal_handler_delivery,
+)
 from shell_scenarios import (
     ShellInputEditingTest,
     check_fs_syscalls,
@@ -82,6 +86,8 @@ def run_main_session(qemu, kernel, disk, timeout):
             check_bufcheck,
             check_fs_syscalls,
             check_signal_handler_delivery,
+            check_signal_forged_useresp,
+            check_elf_trampoline_reject,
             check_heap_isolation,
             check_user_oom,
         ],

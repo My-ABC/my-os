@@ -49,6 +49,12 @@ void ring3_kill_vt(uint32_t vt);
 int ring3_user_range_permitted(uint32_t addr);
 struct irq_frame *ring3_terminate_current(void);
 
+/* Fixed user page holding the signal restorer stub
+ * (mov eax,(SYS_SIG<<8)|SIG_RETURN; int 0x80). Each process gets its
+ * own private trampoline page inside its own address space. ELF
+ * loaders must refuse PT_LOAD segments overlapping this page. */
+#define USER_SIG_TRAMPOLINE     0x00900000U
+
 #define RING3_PROCESS_UNUSED 0U
 #define RING3_PROCESS_READY  1U
 #define RING3_PROCESS_RUNNING 2U

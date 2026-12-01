@@ -15,10 +15,6 @@
 #define USER_STACK_SIZE         0x8000U
 #define USER_STACK_TOP_0        0x00810000U
 #define USER_STACK_TOP_1        0x00820000U
-/* Fixed user page holding the signal restorer stub
- * (mov eax,(SYS_SIG<<8)|SIG_RETURN; int 0x80). Each process gets its
- * own private trampoline page inside its own address space. */
-#define USER_SIG_TRAMPOLINE     0x00900000U
 
 struct ring3_process {
     uint32_t pid;
@@ -664,6 +660,31 @@ static int sig_ensure_user_page(struct user_mm *mm, uint32_t addr) {
     return 1;
 }
 
+/* 1 when `addr`'s page is present AND user-accessible AND writable in
+ * `mm`. The frame write below runs with the target CR3 active, so a
+ * supervisor or read-only mapping here would fault (or worse) in ring
+ * 0 — get_phys alone cannot see the flags. */
+static int sig_pte_user_writable(struct user_mm *mm, uint32_t addr) {
+    uint64_t pte = paging_mm_get_pte(mm, addr);
+    return (pte & (PAE_PRESENT | PAE_USER | PAE_WRITABLE)) ==
+           (uint64_t)(PAE_PRESENT | PAE_USER | PAE_WRITABLE);
+}
+
+/* Kill `p` for attempting signal delivery through a forged user stack
+ * pointer. Mirrors the fatal-signal path in ring3_signal_scan: the
+ * current process is only marked DEAD (timer_switch releases its
+ * resources on the kernel page directory); others are torn down now. */
+static void sig_kill_forged_stack(struct ring3_process *p) {
+    p->state = RING3_PROCESS_DEAD;
+    ring3_foreground_release(p);
+    if ((int32_t)(p - processes) != current_process) {
+        release_process_resources(p);
+    }
+    serial_print("[SIG] killed pid ");
+    serial_print_dec(p->pid);
+    serial_print(": forged user stack pointer\n");
+}
+
 /* Redirect `frame` so the process resumes inside its handler for `sig`.
  * The interrupted context is kept in sig_saved_frame and restored by
  * SIG_RETURN; the handler sees a normal cdecl frame
@@ -675,8 +696,24 @@ static int sig_deliver(struct ring3_process *p, uint32_t sig,
         return 0;
     }
     uint32_t sp = (frame->useresp - 16U) & ~0xFU;
+    /* The 8-byte frame is written through the target's page tables with
+     * its CR3 active. useresp is attacker-controlled (a ring-3 program
+     * can forge it via a bad unwind or a corrupted context), so the
+     * whole frame must land inside this process's private stack window
+     * and both pages must be user+writable — otherwise the write would
+     * hit kernel memory (e.g. the <4 MiB identity map) in ring 0. */
+    if (sp < p->user_stack_top - USER_STACK_SIZE ||
+        sp + 8U > p->user_stack_top) {
+        sig_kill_forged_stack(p);
+        return 0;
+    }
     if (!sig_ensure_user_page(p->mm, sp) ||
         !sig_ensure_user_page(p->mm, sp + 4U)) {
+        return 0;
+    }
+    if (!sig_pte_user_writable(p->mm, sp) ||
+        !sig_pte_user_writable(p->mm, sp + 4U)) {
+        sig_kill_forged_stack(p);
         return 0;
     }
 
