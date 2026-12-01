@@ -146,9 +146,25 @@ static void *acpi_physical_ptr(uint32_t physical_addr) {
         return (void *)physical_addr;
     }
 
-    uint32_t virtual_addr = KERNEL_VIRT_BASE + physical_addr - KERNEL_PHYS_BASE;
-    if (paging_map_page(virtual_addr & ~(PAGE_SIZE - 1U),
-                        physical_addr & ~(PAGE_SIZE - 1U),
+    /* The high-half direct map is 32-bit: physical_addr - 1 MiB must
+     * fit below the 0xC0000000 wrap or the VA computation overflows. */
+    uint32_t offset = physical_addr - KERNEL_PHYS_BASE;
+    if (offset > (0xFFFFFFFFU - KERNEL_VIRT_BASE)) {
+        return NULL;
+    }
+    uint32_t virtual_addr = KERNEL_VIRT_BASE + offset;
+    uint32_t page_va = virtual_addr & ~(PAGE_SIZE - 1U);
+    uint64_t want = physical_addr & ~(uint64_t)(PAGE_SIZE - 1U);
+    /* acpi_map_table maps the header page first and then walks every
+     * page the table spans, so the walk revisits that same page.
+     * paging_map_page refuses to overwrite a live PTE — accept the
+     * revisit only when the existing mapping already resolves to the
+     * target physical page; a mapping to any other frame is still an
+     * error, not something to paper over. */
+    if (paging_get_page_physical(page_va) == want) {
+        return (void *)virtual_addr;
+    }
+    if (paging_map_page(page_va, want,
                         PAGE_PRESENT | PAGE_WRITABLE) == 0) {
         return NULL;
     }
@@ -171,12 +187,15 @@ static struct sdt_header *acpi_map_table(uint32_t physical_addr) {
         (uint64_t)physical_addr + header->length > 0x100000000ULL) {
         return NULL;
     }
-    uint32_t start = physical_addr & ~(PAGE_SIZE - 1U);
+    /* Walk pages in 64-bit: physical_addr + length may reach exactly
+     * 4 GiB, where a uint32 loop counter would wrap to 0 and never
+     * terminate. end64 <= 0x100000000 was validated above, so `address`
+     * stays <= 0xFFFFFFFF and the cast is safe. */
+    uint64_t start64 = physical_addr & ~(uint64_t)(PAGE_SIZE - 1U);
     uint64_t end64 = (uint64_t)physical_addr + header->length;
-    uint32_t end = end64 > 0xFFFFFFFFULL ? 0xFFFFFFFFU : (uint32_t)end64;
 
-    for (uint32_t address = start; address < end; address += PAGE_SIZE) {
-        if (acpi_physical_ptr(address) == NULL) return NULL;
+    for (uint64_t address = start64; address < end64; address += PAGE_SIZE) {
+        if (acpi_physical_ptr((uint32_t)address) == NULL) return NULL;
     }
     return (struct sdt_header *)acpi_physical_ptr(physical_addr);
 }
@@ -422,6 +441,20 @@ void acpi_reboot(void) {
     }
 }
 
+/* pushfl/popl are i386-only; host unit tests compile this file as
+ * x86-64, where the equivalent is pushfq/popq. */
+static uint32_t acpi_save_eflags_cli(void) {
+#ifdef __x86_64__
+    uint64_t eflags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(eflags) : : "memory");
+    return (uint32_t)eflags;
+#else
+    uint32_t eflags;
+    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(eflags) : : "memory");
+    return eflags;
+#endif
+}
+
 static void acpi_restore_interrupts(uint32_t eflags) {
     if ((eflags & 0x200U) != 0U) {
         __asm__ volatile ("sti" : : : "memory");
@@ -432,8 +465,7 @@ void acpi_shutdown(void) {
     /* cli for the whole probe, but every "not supported" early return
      * must hand interrupts back — the ring-0 shell calls this directly
      * and would otherwise hang with IRQs off forever. */
-    uint32_t saved_eflags;
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(saved_eflags) : : "memory");
+    uint32_t saved_eflags = acpi_save_eflags_cli();
 
     struct fadt* fadt = find_fadt();
     if (fadt == NULL) {
