@@ -752,3 +752,17 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 - keyboard.c 新增 `serial_print` 位于 IRQ1 上下文：若内核正处于另一条 `serial_print` 中途被 IRQ1 抢占，两段输出会交错成乱码行——纯 COM1 日志观感问题；TX 等待有 `SERIAL_TX_TIMEOUT` 上限不会卡死。
 - `IO_SCREEN_SAVE/RESTORE` 门控返回 -1，而 `IO_CLEAR`/`IO_CURSOR_*` 门控返回 0——同类"后台丢弃"两种返回约定；前者有真实失败语义可辩护，仅记录不一致。
 - R7 P3#4 的 SLEEPING 父进程空窗仍在（回退仅认 READY/RUNNING）；R7 P3#5 的 Ctrl+Z 吞键策略不变（现已有 COM1 日志）；R7 P3#2 的 mini-libc `kill()` errno 映射与 `docs/*/13-signals.md` 信号集合不一致仍未修（并入 R8-N1）。
+
+---
+
+## 第九轮复审（`65cc5b7`：信号栈与 trampoline 边界加固）
+
+第九轮基线 `58b0ecc..HEAD`（`65cc5b7`，1 个提交）：复核伪造用户栈指针防护、信号帧页权限检查、ELF trampoline 冲突拒绝及新增 QEMU 回归场景。
+
+### 修复复核
+
+- **信号帧范围校验**：`sig_deliver` 在写入前计算 8 字节帧位置，并要求其完整落在当前进程的 `[user_stack_top - USER_STACK_SIZE, user_stack_top)` 私有栈区间；越界时标记进程 DEAD，当前进程由调度器在内核 CR3 下回收，非当前进程立即释放资源。
+- **用户可写页校验**：确保信号帧涉及的页面已映射后，通过 `paging_mm_get_pte` 同时确认 `PAE_PRESENT | PAE_USER | PAE_WRITABLE`，避免在目标 CR3 下经 supervisor 或只读映射写入。合法用户栈仍可按需补映射缺页。
+- **ELF trampoline 冲突**：`elf32_load` 在遍历 `PT_LOAD` 时拒绝与 `[USER_SIG_TRAMPOLINE, USER_SIG_TRAMPOLINE + PAGE_SIZE)` 相交的段，返回专用错误 `-9` 并记录诊断，避免后续映射阶段产生误导性的通用加载/调度失败。
+- **回归测试**：新增 `forgesp.elf`，验证伪造 `useresp` 后进程被终止、handler 未执行且内核/Shell 仍可用；新增 `tramp.elf`，验证占用 trampoline 页的段被明确拒绝。
+- **验证**：`make test` 47/47 通过；`make test-qemu` 全部通过，包含上述两个新增场景。
