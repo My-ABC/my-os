@@ -155,11 +155,25 @@ static void *acpi_physical_ptr(uint32_t physical_addr) {
     return (void *)(virtual_addr);
 }
 
+/* Sanity bounds for SDT lengths: every real ACPI table is larger than
+ * its 36-byte header and far below 16 MiB; anything outside that is a
+ * corrupt table and must not drive the page-mapping loop below. */
+#define ACPI_SDT_MAX_LENGTH 0x01000000U
+
 static struct sdt_header *acpi_map_table(uint32_t physical_addr) {
     struct sdt_header *header = (struct sdt_header *)acpi_physical_ptr(physical_addr);
     if (header == NULL) return NULL;
+    /* Validate the length before trusting it: it decides how many
+     * pages get mapped, and a corrupt/short length would underflow or
+     * wrap the end address. */
+    if (header->length < sizeof(struct sdt_header) ||
+        header->length > ACPI_SDT_MAX_LENGTH ||
+        (uint64_t)physical_addr + header->length > 0x100000000ULL) {
+        return NULL;
+    }
     uint32_t start = physical_addr & ~(PAGE_SIZE - 1U);
-    uint32_t end = physical_addr + header->length;
+    uint64_t end64 = (uint64_t)physical_addr + header->length;
+    uint32_t end = end64 > 0xFFFFFFFFULL ? 0xFFFFFFFFU : (uint32_t)end64;
 
     for (uint32_t address = start; address < end; address += PAGE_SIZE) {
         if (acpi_physical_ptr(address) == NULL) return NULL;
@@ -211,6 +225,10 @@ static struct rsdp* find_rsdp(void) {
 
 // 在 RSDT (4 字节指针) 或 XSDT (8 字节指针) 中查找 FADT
 static struct fadt* find_fadt_in(struct sdt_header* root, int pointer_size) {
+    if (root == NULL || root->length < sizeof(struct sdt_header) ||
+        root->length > ACPI_SDT_MAX_LENGTH) {
+        return NULL;
+    }
     uint32_t entries = (root->length - sizeof(struct sdt_header)) / pointer_size;
     uint8_t* tables = (uint8_t*)root + sizeof(struct sdt_header);
     for (uint32_t i = 0; i < entries; i++) {
@@ -267,7 +285,8 @@ static int acpi_find_s5(struct fadt *fadt, uint8_t *sleep_type) {
     }
 
     struct sdt_header *dsdt = acpi_map_table(dsdt_addr);
-    if (dsdt == NULL) {
+    if (dsdt == NULL || dsdt->length < sizeof(struct sdt_header) ||
+        dsdt->length > ACPI_SDT_MAX_LENGTH) {
         return 0;
     }
     uint8_t *data = (uint8_t *)dsdt + sizeof(struct sdt_header);
@@ -277,6 +296,7 @@ static int acpi_find_s5(struct fadt *fadt, uint8_t *sleep_type) {
         if (data[i] == 0x08U && data[i + 1U] == '_' && data[i + 2U] == 'S' &&
             data[i + 3U] == '5' && data[i + 4U] == '_') {
             uint32_t package = i + 5U;
+            /* i + 6 < length guarantees package+1 is in bounds. */
             if (data[package] == 0x12U) {
                 uint8_t pkg_length_byte = data[package + 1U];
                 uint32_t length_bytes = (pkg_length_byte >> 6) & 0x3U;
@@ -288,9 +308,16 @@ static int acpi_find_s5(struct fadt *fadt, uint8_t *sleep_type) {
                     value = package + 2U + length_bytes;
                 }
 
-                // Skip NumElements and decode the first AML integer object.
+                /* Skip NumElements and decode the first AML integer
+                 * object — every index must stay inside the DSDT. */
                 value++;
+                if (value >= length) {
+                    continue;
+                }
                 if (data[value] == 0x0AU) {
+                    if (value + 1U >= length) {
+                        continue;
+                    }
                     *sleep_type = data[value + 1U];
                     return 1;
                 }
@@ -310,13 +337,18 @@ static int acpi_reset_via_fadt(void) {
         serial_print("[ACPI] FADT not found\n");
         return 0;
     }
-    // ACPI 1.0 的 FADT (116 字节) 没有 reset register 字段
+    // ACPI 1.0 的 FADT (116 字节) 没有 reset register 字段；字段读取
+    // 必须先确认 length 覆盖到 reset_value (+128)，否则读的是表外数据。
+    if (fadt->header.length < 129U) {
+        serial_print("[ACPI] reset register not supported by firmware\n");
+        return 0;
+    }
     uint8_t *fadt_bytes = (uint8_t *)fadt;
     uint32_t fadt_flags = *(uint32_t *)(fadt_bytes + 112U);
     struct generic_address *reset_reg = (struct generic_address *)(fadt_bytes + 116U);
     uint8_t reset_value = fadt_bytes[128U];
 
-    if (fadt->header.length < 129U || !(fadt_flags & FADT_RESET_REG_SUP)) {
+    if (!(fadt_flags & FADT_RESET_REG_SUP)) {
         serial_print("[ACPI] reset register not supported by firmware\n");
         return 0;
     }
@@ -413,6 +445,14 @@ void acpi_shutdown(void) {
     serial_print("[ACPI] FADT found, length=");
     serial_print_dec(fadt->header.length);
     serial_putchar('\n');
+
+    /* The PM1*_cnt_blk/len fields below live in the ACPI 1.0 FADT body
+     * (116 bytes); a shorter table is corrupt — bail out cleanly. */
+    if (fadt->header.length < 116U) {
+        serial_print("[ACPI] FADT too short, shutdown not supported\n");
+        acpi_restore_interrupts(saved_eflags);
+        return;
+    }
 
     uint32_t pm1a_cnt = 0;
     uint32_t pm1b_cnt = fadt->pm1b_cnt_blk;
