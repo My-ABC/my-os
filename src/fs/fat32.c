@@ -102,10 +102,20 @@ static int fat32_write_file_impl(const char *path, const void *buffer, uint32_t 
         }
         if (first == 0U) first = next;
         else if (fat_set_cluster(current, next) != 0) {
-            /* Link failed: the new chain is not reachable from the
-             * directory entry anyway, so free it and abort rather
-             * than commit a file size pointing at an incomplete chain. */
+            /* Link failed. fat_set_cluster writes the primary FAT
+             * before the backup copy, so the outcome is partial:
+             *  - link never reached the primary FAT: `next` is an
+             *    EOC singleton unreachable from `first` — freeing only
+             *    `first` would orphan it.
+             *  - link committed in the primary FAT (backup write
+             *    failed): `next` is already on the `first` chain and
+             *    free_cluster_chain(first) releases it; freeing it a
+             *    second time only rewrites FREE — harmless.
+             * Either way the new chain is unreachable from any
+             * directory entry (we abort before updating it), so
+             * freeing both is safe for existing data. */
             (void)free_cluster_chain(first);
+            (void)free_cluster_chain(next);
             return -1;
         }
         current = next;

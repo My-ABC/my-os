@@ -795,6 +795,8 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 建议：链接失败时停止提交目录项并回收新链（同时保留/报告回收失败）；加入可注入 ATA 失败的测试。
 
+复核补充（feature/r10-review-fixes）：链接失败路径原先只释放 `first` 链。`fat_set_cluster` 先写主 FAT 再写备份 FAT，失败点不同会留下不同状态的孤立簇：主 FAT 未提交时新分配的 `next`（EOC 单例）不在 `first` 链上；备份 FAT 失败时 `next` 已链接。现链接失败同时释放 `first` 与 `next`（后者在已提交情形下重复释放仅重写 FREE，无害），`allocate_cluster` 在 EOC 标记成功但数据写失败时也回收该簇。`test/c/test_fat32_link_fail.c` 以 ATA 故障注入覆盖主 FAT 写失败、备份 FAT 写失败、清理阶段持续 I/O 故障（此时簇可能滞留，测试如实记录该限制）共 22 项检查；恢复失败仍返回错误，不会误报成功。遗留限制：清理自身遇到持续磁盘故障时无法保证回收，此时错误已返回但簇可能滞留为孤立 EOC。
+
 #### R10-P1-3 不支持关机时 `acpi_shutdown` 返回前没有恢复中断 ✅已修
 
 `src/drivers/acpi.c:382-432`：函数入口执行 `cli`；找不到 FADT、DSDT 中没有 `_S5_` 或 PM1a 控制块地址为零时会直接返回，未恢复调用前的 EFLAGS。Ring 0 shell 的 `cmd_shutdown` 直接调用该函数（`src/shell/shell.c:200-203`），所以在不支持 ACPI S5 的固件上，命令返回后键盘 IRQ 不再处理，shell 表现为卡死。正常 QEMU 固件支持关机，现有测试不覆盖这些返回路径。
@@ -820,6 +822,8 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 `src/drivers/acpi.c:144-165,210-222,257-289`：`acpi_map_table` 在验证表头长度前就读取并据此映射表；`find_fadt_in`/`acpi_find_s5` 对长度直接减去结构头大小，未先确认长度下限，且 AML package/整数读取没有逐次验证仍在 DSDT 边界内。损坏或不符合预期的固件表可导致长度下溢、越界读取/映射，最终在关机/重启解析过程中触发内核页故障或异常扫描。旧 P3-11 将其作为可信固件前提下的加固建议；全仓复核确认这是可导致系统失效的边界，提升为 P2。
 
 建议：校验 SDT 最小/最大长度、地址加法溢出及完整性后再映射；解析 `_S5_` 时对每个 package 长度和对象访问做 DSDT 范围检查。
+
+复核补充（feature/r10-review-fixes）：另发现 `acpi_map_table` 的重复映射误拒——它先经 `acpi_physical_ptr` 映射表头页，随后页遍历会再次映射同一页，而 `paging_map_page` 拒绝覆盖既有 PTE，导致物理地址 ≥4 MiB 的有效 ACPI 表被误判。现 `acpi_physical_ptr` 在映射前用 `paging_get_page_physical` 检查：已有映射解析到目标物理页则直接复用，解析到其他帧仍拒绝（`paging_map_page` 不覆盖既有 PTE 的行为未放宽）；同时增加 VA 回绕防护，页遍历改用 64 位计数器覆盖接近 4 GiB 的表。`test/c/test_acpi_map.c` 用 mmap 仿真直接映射区，覆盖表头页已映射+跨页表、整表已映射复用、冲突映射仍被拒、接近直接映射上限及 4 GiB 边界共 9 项检查（临时回退修复可复现 4 项失败）。遗留限制：32 位直接映射只能覆盖约 1 GiB 物理地址以上的 ACPI 表，超出部分仍无法映射（固件表通常位于低地址，不影响 QEMU/常见硬件）。
 
 ### 历史项状态订正
 

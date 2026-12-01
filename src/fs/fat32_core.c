@@ -98,6 +98,10 @@ uint32_t allocate_cluster(void) {
                 if (ata_write_sectors(lba, g_fs.sectors_per_cluster, g_cluster) == 0) {
                     return cluster;
                 }
+                /* Data write failed after the cluster was marked
+                 * allocated: release it or it stays an unreachable
+                 * EOC orphan forever. */
+                (void)fat_set_cluster(cluster, FAT32_CLUSTER_FREE);
             }
         }
     }
