@@ -103,7 +103,7 @@ static void step(void) {
     int i;
     for (i = 0; i < lim; ++i)
         if (sx[i] == nx && sy[i] == ny) { over = 1; return; }
-    if (eating && len >= MAXLEN) { over = 1; return; }  /* 满板 = 通关 */
+    if (eating && len + 1 >= MAXLEN) { over = 1; return; }  /* 满板 = 通关 */
     memmove(&sx[1], &sx[0], (eating ? len : len - 1) * sizeof(int));
     memmove(&sy[1], &sy[0], (eating ? len : len - 1) * sizeof(int));
     sx[0] = nx; sy[0] = ny;

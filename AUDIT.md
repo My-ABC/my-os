@@ -169,7 +169,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 与 P2-5 的全局 fd 表叠加，属于一致性风险。建议：fd 增加 open 时 size/flags 快照或改为真正的文件偏移写路径。
 
-### P2-12 Ring3 shell 内建文件命令不可中断，`cat`/`write`/`cp` 大文件实际卡死 ⬜
+### P2-12 Ring3 shell 内建文件命令不可中断，`cat`/`write`/`cp` 大文件实际卡死 ✅已修（部分）
 
 用户实测（`make run-disk`，`/boot/kernel` 5.7 MB 与各 `.elf` 均可读）：`cat /boot/kernel` 卡死且 Ctrl+C 无法中断。
 
@@ -179,6 +179,8 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 2. **大文件 I/O 被 syscall 放大成实际卡死**。`cmd_cat`（`shell_ring3.c:773`）无内核 `cmd_cat`（`shell.c:476`）那样的 `fat32_stat`+64 KiB 截断保护：`/boot/kernel` 5.7 MB 超 `FAT32_MAX_FILE_SIZE`(1 MiB)，`fat32_read_file` 每次 `fs_read` 都整文件重读（P2-5），~256 次 fs_read × 每次 1 MiB 磁盘读 + kmalloc/memcpy/kfree；输出侧 `fwrite→file_putc_raw` 是**每字符一次 `IO_WRITE` int 0x80**（`mini-libc/src/stdio.c:18`），~1 MiB 二进制刷屏 = 百万次 syscall + VGA cell 渲染。小 `.elf`（30–48 KB）能读完但同样二进制刷屏。`write`/`cp` 走 `fs_write→sysfs_fwrite` 的"读整文件-拼接-写整文件"（P2-5/P2-11），对大目标同样退化。
 
 建议方向：内建长循环命令统一在迭代间检查 `got_sigint`（或抽出 `check_sigint()` 在 fs_read/fs_write/fwrite 边界调用）；`cmd_cat` 对齐内核版 stat+截断提示；中期仍依赖 P2-5 的真偏移读写路径根治 O(n²)。
+
+**修复（已落地，部分）**：`cmd_cat` 入口 `fs_stat` 拒绝 >1 MiB 文件（对齐 `FAT32_MAX_FILE_SIZE`），读循环每次迭代检查 `got_sigint` 并中断返回；`rm_recursive` 逐项递归前检查 `got_sigint`。`cmd_write`/`cmd_cp`/`cp -r` 的长循环仍未轮询该标志，属剩余缺口。`make test` 47/47、`make test-qemu` ALL PASS。
 
 ---
 
@@ -432,11 +434,13 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 建议：mem_upper 由 E820 末尾可用区推导（`min(上界, 实际 RAM)`），或至少在注释/文档声明"仅 fallback、假定 ≥64 MiB"。
 
-#### R4-N4 snake 满板时 `place_food` 死循环，`over` 永远置不上 ⬜
+#### R4-N4 snake 满板时 `place_food` 死循环，`over` 永远置不上 ✅已修
 
 `mini-libc/examples/snake.c`：`step()` 在 `eating && len >= MAXLEN` 时置 `over` 返回，但**吃下最后一格食物使 `len` 达到 `MAXLEN`（200=满板）的那一步**会先 `++len` 再 `place_food()`——此时棋盘无空格，`place_food` 的 `for(;;)` 永远找不到 `!on` 的位置，在 `step()` 内部死循环，`over` 无机会置位，游戏卡死（只能 Ctrl+C）。`len==MAXLEN` 检查应放在 `++len`/`place_food` 之前按"吃后是否满板"判断。
 
 建议：`if (eating) { if (len + 1 >= MAXLEN) { over = 1; return; } ++len; ... place_food(); }`——满板即通关，不再放食物。
+
+**修复（已落地）**：`step()` 中 `eating && len >= MAXLEN` 改为 `len + 1 >= MAXLEN`，在 `++len`/`place_food` 之前判满板置 `over`，`place_food` 不再死循环。
 
 ### P3
 
@@ -479,12 +483,14 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P2
 
-#### R5-N2 `user_alloc`/`user_realloc` 不检查 `mm==0`，内核态 `sys_call(SYS_MEMORY,…)` 必然空指针 panic ⬜
+#### R5-N2 `user_alloc`/`user_realloc` 不检查 `mm==0`，内核态 `sys_call(SYS_MEMORY,…)` 必然空指针 panic ✅已修
 
 `src/os/syscall.c:212-360`：`user_alloc` 首行 `user_find_free(mm, pages)` 直接解引用 `mm->user_free_list`（223 行）；`user_realloc` 同样经 `user_alloc`/`user_free`。`user_free`（271-274）显式判了 `mm == 0` 直接返回，alloc/realloc 没有——同一文件内防御不一致。
 
 - `SYS_MEMORY` 分支（735-758）用 `ring3_current_mm()` 取 mm，内核上下文（`current_process == -1`，如 supervisor shell、`sys_call` 内核侧辅助函数 `sys_malloc/sys_calloc/sys_realloc/sys_free`，syscall.c:996-1010）下返回 0 → `user_alloc(0, size)` → `mm->user_free_list` 读空指针 → #PF → `isr14` 判为非法内核页错误 panic。
 - 当前不可达：`sys_malloc` 等辅助函数在内核中无调用者（grep 仅定义处），ring3 进程必有 mm——属**潜伏**缺陷，但 `sys_call` 本身就是内核可调用的公开入口，任何未来 supervisor 用法都会踩中。
+
+**修复（已落地）**：`user_alloc`/`user_realloc` 入口各加 `if (mm == 0) return 0;`，与 `user_free` 防御对齐，内核态 `sys_call(SYS_MEMORY,…)` 返回 0 而非 panic。
 
 建议：`user_alloc`/`user_realloc` 入口加 `if (mm == 0) return 0;`（与 `user_free` 对齐），或 `SYS_MEMORY` 分支对 `mm==0` 直接返回 -1。
 
@@ -563,11 +569,13 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 ### P2
 
-#### R6-N2 内核 `vsprintf_helper`/`int_to_str_padded`：`%Nd` 宽度直接写入 32 字节栈缓冲，宽度 >~28 即内核栈溢出 ⬜
+#### R6-N2 内核 `vsprintf_helper`/`int_to_str_padded`：`%Nd` 宽度直接写入 32 字节栈缓冲，宽度 >~28 即内核栈溢出 ✅已修
 
 `src/lib/stdio.c:54` `char temp[32]`（`int_to_str_padded` 内部）与 126 行 `char buffer[32]`（`vsprintf_helper`）：`int_to_str_padded(buffer, value, base, width, pad)` 的 padding 循环（107-109 行）按 `width` 写 `pad_char`，**width 只受格式串数字域控制、无任何上限**。`printf("%100d", x)` 会向 32 字节栈缓冲写 ~100 字节 → 覆盖返回地址/保存寄存器 → 内核崩溃。当前所有 printf/sprintf 格式串均为编译期字面量且未发现 `%0Nd` 大宽度用法（已 grep 确认无 `printf(argv…)` 动态格式），故为**潜伏**缺陷；但内核侧一旦有人引入宽格式或未来出现格式串注入点即变成可利用栈溢出。mini-libc 侧 `stdio.c` 的 `out_sink`/`fspec` 实现有 `cap` 截断，**不受影响**。
 
 建议：`int_to_str_padded` 内部把 padding 截断到 `sizeof(temp)`，或 `vsprintf_helper` 解析 width 时钳制 ≤31；更稳妥是照 mini-libc 用带容量的 sink 重写内核 printf。
+
+**修复（已落地）**：`int_to_str_padded` 在计算 padding 后钳制 `padding ≤ 31 - total_length`（`str` 为调用方 `buffer[32]`，保证 数字+填充+NUL ≤ 32 字节），`%999999d` 类宽度不再溢出栈缓冲。
 
 #### R6-N3 `sysfs_fwrite` 每次写调用整文件重写：mini-libc 无缓冲 FILE 使 `fprintf`/`fputc` 逐字节写文件 → O(n²) 磁盘 IO ⬜
 

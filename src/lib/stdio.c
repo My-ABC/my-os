@@ -94,7 +94,13 @@ static int int_to_str_padded(char* str, int value, int base, int width, char pad
     
     int padding = width - total_length;
     if (padding < 0) padding = 0;
-    
+    /* `str` is the caller's 32-byte scratch buffer; a huge width
+     * (%999999d) would otherwise pad far past it and smash the kernel
+     * stack. Clamp so digits + padding + NUL fit in 32 bytes. */
+    int max_padding = 31 - total_length;
+    if (max_padding < 0) max_padding = 0;
+    if (padding > max_padding) padding = max_padding;
+
     // Build final string
     char* dest = str;
     

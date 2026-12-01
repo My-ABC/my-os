@@ -634,6 +634,7 @@ static int rm_recursive(const char *path, int depth) {
     if (count < 0) return -1;
     int rc = 0;
     for (int i = 0; i < count; ++i) {
+        if (got_sigint) { rc = -1; break; }
         char child[PATH_MAX];
         if (path_join(path, entries[i].name, child, sizeof(child)) != 0 ||
             rm_recursive(child, depth + 1) != 0) {
@@ -876,20 +877,31 @@ static int cmd_cat(int argc, char *argv[]) {
         printf("Usage: cat <file>\n");
         return -1;
     }
+    /* Refuse huge files: fs_read is O(file size) in kernel time and a
+     * multi-MB cat would make the shell uninterruptible for minutes.
+     * Matches FAT32_MAX_FILE_SIZE on the kernel side. */
+    int size = fs_stat(argv[1]);
+    if (size > 0x100000) {
+        printf("%s is too large to cat (%d bytes, limit 1MB)\n",
+               argv[1], size);
+        return -1;
+    }
     int fd = fs_open(argv[1], FS_O_RDONLY);
     if (fd < 0) {
         printf("Unable to read %s\n", argv[1]);
         return -1;
     }
     static char buf[COPY_BUF_SIZE];
+    int interrupted = 0;
     for (;;) {
+        if (got_sigint) { got_sigint = 0; interrupted = 1; break; }
         int n = fs_read(fd, buf, sizeof(buf));
         if (n <= 0) break;
         fwrite(buf, 1, (size_t)n, stdout);
     }
     fs_close(fd);
     printf("\n");
-    return 0;
+    return interrupted ? -1 : 0;
 }
 
 static int cmd_write(int argc, char *argv[]) {

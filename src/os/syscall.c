@@ -212,6 +212,9 @@ static uint32_t user_restore_pages(struct user_mm *mm,
 }
 
 static void *user_alloc(struct user_mm *mm, uint32_t size) {
+    if (mm == 0) {
+        return 0;
+    }
     /* Reject up front anything that can never fit: the heap spans less
      * than 1 GiB, and both user_pages_for_size (size + header + pad)
      * and pages * PAGE_SIZE are computed in 32 bits — a huge size
@@ -307,6 +310,9 @@ static void user_free(struct user_mm *mm, void *ptr) {
 }
 
 static void *user_realloc(struct user_mm *mm, void *ptr, uint32_t size) {
+    if (mm == 0) {
+        return 0;
+    }
     if (ptr == 0) {
         return user_alloc(mm, size);
     }
