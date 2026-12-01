@@ -515,11 +515,13 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 `rm -rf` 大目录时这是数量级的性能差距（QEMU TCG 下更明显），与已记录的 P2-7（`allocate_cluster` 全 FAT 扫描）同类。
 
-#### R5-N6 `allocate_cluster` 在数据区写失败时泄漏已分配簇 ⬜
+#### R5-N6 `allocate_cluster` 失败路径遗留已分配簇 ✅已修（清理失败仍受 I/O 故障限制）
 
-`src/fs/fat32_core.c:86-101`：`fat_set_cluster(cluster, 0x0FFFFFFF)` 先把簇标记为 EOC（已分配），随后 `memset+ata_write_sectors` 清零数据区；**写失败时函数继续扫下一个簇，失败的簇在 FAT 里永远是已分配但从未被链接/清零**——每次写错误泄漏一个簇，长期累积可耗尽磁盘。
+`src/fs/fat32_core.c`：分配簇时先将 FAT 项标为 EOC，再清零数据区。此前数据扇区写失败后未释放簇；另外，更新备份 FAT 失败也可能发生在主 FAT 已提交 EOC 之后。
 
-建议：数据区写失败时 `fat_set_cluster(cluster, FAT32_CLUSTER_FREE)` 回滚（写 FAT 本身也可能失败，但可再试/至少记录）。
+修复：以上两种失败均尝试把候选簇恢复为 FREE；回滚失败时输出诊断并停止本次分配，不再继续扫描后向调用方伪装成可正常继续。`test/c/test_fat32_link_fail.c` 增加备份 EOC 写失败、回滚成功重试及回滚失败场景；测试由 `test/shell/test_fat32_link_fail.sh` 纳入 `make test`。
+
+限制：若 FAT 写入持续失败，回滚本身无法保证成功；函数返回分配失败，簇可能仍处于主/备份 FAT 不一致状态。
 
 ### P3
 
@@ -795,7 +797,7 @@ N3 已修“覆盖写先建新链后放旧链”，但 delete/move 的顺序仍�
 
 建议：链接失败时停止提交目录项并回收新链（同时保留/报告回收失败）；加入可注入 ATA 失败的测试。
 
-复核补充（feature/r10-review-fixes）：链接失败路径原先只释放 `first` 链。`fat_set_cluster` 先写主 FAT 再写备份 FAT，失败点不同会留下不同状态的孤立簇：主 FAT 未提交时新分配的 `next`（EOC 单例）不在 `first` 链上；备份 FAT 失败时 `next` 已链接。现链接失败同时释放 `first` 与 `next`（后者在已提交情形下重复释放仅重写 FREE，无害），`allocate_cluster` 在 EOC 标记成功但数据写失败时也回收该簇。`test/c/test_fat32_link_fail.c` 以 ATA 故障注入覆盖主 FAT 写失败、备份 FAT 写失败、清理阶段持续 I/O 故障（此时簇可能滞留，测试如实记录该限制）共 22 项检查；恢复失败仍返回错误，不会误报成功。遗留限制：清理自身遇到持续磁盘故障时无法保证回收，此时错误已返回但簇可能滞留为孤立 EOC。
+复核补充（`feature/r10-review-fixes` 及后续回归）：链接失败路径原先只释放 `first` 链。`fat_set_cluster` 先写主 FAT 再写备份 FAT，失败点不同会留下不同状态的孤立簇：主 FAT 未提交时新分配的 `next`（EOC 单例）不在 `first` 链上；备份 FAT 失败时 `next` 已链接。现链接失败同时释放 `first` 与 `next`（后者在已提交情形下重复释放仅重写 FREE，无害）；`allocate_cluster` 在 FAT 项写失败（包括主 FAT 已标 EOC、备份 FAT 写失败）或数据区写失败后也尝试释放候选簇，回滚失败则停止分配并返回失败。`test/c/test_fat32_link_fail.c` 以 ATA 故障注入覆盖主 FAT 链接失败、备份 FAT 链接失败、备份 EOC 写失败后回滚并重试、持续 I/O 故障导致清理失败，共 31 项检查；由 `test/shell/test_fat32_link_fail.sh` 纳入 `make test`。恢复失败仍返回错误，不会误报成功。遗留限制：清理自身遇到持续磁盘故障时无法保证回收，此时错误已返回但簇可能滞留为孤立 EOC。
 
 #### R10-P1-3 不支持关机时 `acpi_shutdown` 返回前没有恢复中断 ✅已修
 
