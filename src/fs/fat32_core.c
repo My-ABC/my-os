@@ -91,17 +91,29 @@ uint32_t allocate_cluster(void) {
     uint32_t cluster_count = fat32_cluster_limit();
     for (uint32_t cluster = 2U; cluster < cluster_count; ++cluster) {
         if (fat_next_cluster(cluster) == FAT32_CLUSTER_FREE) {
-            if (fat_set_cluster(cluster, 0x0FFFFFFFU) == 0) {
-                uint32_t lba = g_fs.first_data_lba +
-                               (cluster - 2U) * g_fs.sectors_per_cluster;
-                memset(g_cluster, 0, g_fs.cluster_size);
-                if (ata_write_sectors(lba, g_fs.sectors_per_cluster, g_cluster) == 0) {
-                    return cluster;
+            if (fat_set_cluster(cluster, 0x0FFFFFFFU) != 0) {
+                /* The primary FAT may have committed EOC even when
+                 * updating the backup FAT failed. Roll back this
+                 * candidate before trying another cluster. */
+                if (fat_set_cluster(cluster, FAT32_CLUSTER_FREE) != 0) {
+                    serial_print("[FAT32] Failed to roll back cluster allocation\n");
+                    return 0U;
                 }
-                /* Data write failed after the cluster was marked
-                 * allocated: release it or it stays an unreachable
-                 * EOC orphan forever. */
-                (void)fat_set_cluster(cluster, FAT32_CLUSTER_FREE);
+                continue;
+            }
+
+            uint32_t lba = g_fs.first_data_lba +
+                           (cluster - 2U) * g_fs.sectors_per_cluster;
+            memset(g_cluster, 0, g_fs.cluster_size);
+            if (ata_write_sectors(lba, g_fs.sectors_per_cluster, g_cluster) == 0) {
+                return cluster;
+            }
+            /* Data write failed after the cluster was marked
+             * allocated: release it or it stays an unreachable
+             * EOC orphan forever. */
+            if (fat_set_cluster(cluster, FAT32_CLUSTER_FREE) != 0) {
+                serial_print("[FAT32] Failed to roll back cluster allocation\n");
+                return 0U;
             }
         }
     }

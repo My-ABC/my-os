@@ -20,11 +20,15 @@ static uint8_t disk_img[DISK_SECTORS * SECTOR_SIZE];
  *  mode 2: fail backup-FAT  writes that commit a cluster link
  *  mode 3: like mode 1, plus fail EVERY subsequent write (cleanup
  *          included) to model a persistent I/O failure.
+ *  mode 4: fail one backup-FAT EOC write, then allow rollback/retry.
+ *  mode 5: fail a backup-FAT EOC write and all following writes, so
+ *          rollback itself fails.
  * A "link commit" is a changed FAT dword whose new value is a real
  * cluster index (2..0x0FFFFFF7); EOC (0x0FFFFFFF) and FREE (0) marks
  * from allocate/free are not links. */
 static int inject_mode;
 static int fail_all;
+static int eoc_failure_injected;
 
 int ata_read_sectors(uint32_t lba, uint32_t count, void *buffer) {
     if ((uint64_t)lba + count > DISK_SECTORS) return -1;
@@ -46,11 +50,28 @@ static int sector_has_link_commit(uint32_t lba, const uint8_t *src) {
     return 0;
 }
 
+static int sector_has_eoc_commit(uint32_t lba, const uint8_t *src) {
+    const uint8_t *old = disk_img + (uint64_t)lba * SECTOR_SIZE;
+    for (uint32_t i = 0; i < SECTOR_SIZE; i += 4U) {
+        uint32_t old_v, new_v;
+        memcpy(&old_v, old + i, 4U);
+        memcpy(&new_v, src + i, 4U);
+        if (new_v != old_v && new_v == 0x0FFFFFFFU) return 1;
+    }
+    return 0;
+}
+
 int ata_write_sectors(uint32_t lba, uint32_t count, const void *buffer) {
     const uint8_t *src = buffer;
     if (fail_all) return -1;
     if (inject_mode != 0 && count == 1U && lba >= 1U && lba < 9U) {
         int is_primary = lba < 5U;
+        if ((inject_mode == 4 || inject_mode == 5) && !is_primary &&
+            !eoc_failure_injected && sector_has_eoc_commit(lba, src)) {
+            eoc_failure_injected = 1;
+            if (inject_mode == 5) fail_all = 1;
+            return -1;
+        }
         int want_fail = ((inject_mode == 1 || inject_mode == 3) && is_primary) ||
                         (inject_mode == 2 && !is_primary);
         if (want_fail && sector_has_link_commit(lba, src)) {
@@ -149,6 +170,7 @@ static void init_disk(void) {
 
     inject_mode = 0;
     fail_all = 0;
+    eoc_failure_injected = 0;
     heap_used = 0;
     check(fat32_init() == 0, "FAT32 test image mounts");
 }
@@ -198,7 +220,23 @@ int main(void) {
     check(fat_entry_get(5, 4) == 5 && fat_entry_get(5, 5) == 0x0FFFFFFFU,
           "backup FAT links cluster 4 -> 5");
 
-    /* scenario A: primary FAT link write fails -> `next` must not leak */
+    /* A failed EOC candidate is rolled back; the next allocation may
+     * later reuse it while completing the new chain. */
+    init_disk();
+    inject_mode = 4;
+    check(fat32_write_file("/TEST.TXT", payload, sizeof(payload)) == 0,
+          "backup EOC failure is rolled back and allocation retries");
+    check(fat_entry_get(1, 5) == 4U &&
+              fat_entry_get(1, 4) == 0x0FFFFFFFU,
+          "retried allocation reuses the rolled-back cluster in the chain");
+    check(fat_entry_get(5, 5) == 4U &&
+              fat_entry_get(5, 4) == 0x0FFFFFFFU,
+          "primary and backup FATs contain the same complete chain");
+    check(file_size_of("/TEST.TXT") == 1024 &&
+              file_content_ok("/TEST.TXT", 'B', 1024),
+          "file write succeeds with intact content after recovered failure");
+
+    /* Primary FAT link write fails -> `next` must not leak. */
     init_disk();
     inject_mode = 1;
     check(fat32_write_file("/TEST.TXT", payload, sizeof(payload)) != 0,
@@ -214,8 +252,8 @@ int main(void) {
               fat_entries_all_free_except(5, 2, 3),
           "no other clusters leaked in either FAT");
 
-    /* scenario B: backup FAT link write fails after primary commit ->
-     * cleanup must still release the whole chain from the primary FAT */
+    /* Backup FAT link write fails after primary commit -> cleanup must
+     * still release the whole chain from the primary FAT. */
     init_disk();
     inject_mode = 2;
     check(fat32_write_file("/TEST.TXT", payload, sizeof(payload)) != 0,
@@ -227,7 +265,7 @@ int main(void) {
               fat_entry_get(5, 4) == 0U && fat_entry_get(5, 5) == 0U,
           "both FATs fully released despite half-committed link");
 
-    /* scenario C: persistent failure — link fails AND every cleanup
+    /* Persistent failure — link fails AND every cleanup
      * write fails. The write must still report failure and the old
      * file must survive; the allocated clusters are documented to
      * remain marked (recovery impossible without working I/O). */
@@ -246,6 +284,20 @@ int main(void) {
     check(fat_entry_get(1, 4) == 0x0FFFFFFFU &&
               fat_entry_get(1, 5) == 0x0FFFFFFFU,
           "persistent failure leaves clusters marked (documented)");
+
+    /* The EOC backup write fails and cleanup also fails.
+     * The allocator must stop and report failure, not silently use a
+     * later cluster while leaving this candidate allocated. */
+    init_disk();
+    inject_mode = 5;
+    check(fat32_write_file("/TEST.TXT", payload, sizeof(payload)) != 0,
+          "failed EOC rollback aborts allocation");
+    check(file_size_of("/TEST.TXT") == 512 &&
+              file_content_ok("/TEST.TXT", 'A', 512),
+          "old file survives failed EOC rollback");
+    check(fat_entry_get(1, 4) == 0x0FFFFFFFU &&
+              fat_entry_get(5, 4) == 0U,
+          "unrecoverable partial EOC state is visible in the FAT copies");
 
     return finish_test_suite("FAT32 cluster-link failure tests");
 }
