@@ -77,6 +77,10 @@ GRUB 据此把内核加载到物理 1 MiB 并跳转到 `start`，`%ebx` 为 Mult
 - 文件偏移 2044（物理 `0x83FC`）：内核字节数，由 Makefile patch。
 - LBA 2048+：内核 raw binary（`objcopy -O binary`），加载到 `0x100000`。
 
+BIOS 的 int13/int15 调用可能改变 `DS/ES`；bootloader 在中断返回后、
+再次访问 stage2 缓冲区或串口字符串前会显式恢复它们为 0，并在每次
+E820 调用前重设 `ES:DI` 缓冲区段。
+
 int13 EDD 的 DAP 缓冲区是 16:16 `seg:off`，线性地址上限约
 `0x10FFEF`，无法直接读到 `0x100000`。stage-2 每次读 ≤127 扇区到
 `0x10000` 的 bounce buffer，再由 `pm_copy` 短暂进入保护模式用
