@@ -66,9 +66,11 @@
 每进程堆（`0x01000000`–`0x40000000`）由 `src/os/syscall.c` 的
 `user_alloc`/`user_free`/`user_realloc` 管理：
 
-- `MEMORY_REALLOC` 入口校验 `ptr` 必须在
-  `[USER_HEAP_START + sizeof(user_block), USER_HEAP_END)` 内，否则返
-  回 0——在读取块 magic 之前检查（P1-2）。
+- `MEMORY_FREE`/`MEMORY_REALLOC` 按 `start_addr` 精确匹配，在按进程
+  划分的 `heap_list`（内核侧 `struct user_heap_node`）中解析 `ptr`，
+  其余一律返回 0 / 静默忽略。块元数据位于内核内存（`kmalloc`），
+  不在用户页内，`paging_mm_release` 在进程退出时释放所有节点
+  （P1-2、P1-7）。
 - spawn 失败时，`paging_mm_create` 的 `mm_fail` 路径会释放已分配的
   页表、清空槽位并尝试下一个，不会返回残缺地址空间（P2-8）。
 

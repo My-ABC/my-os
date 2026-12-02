@@ -65,7 +65,7 @@ English: [English version](../en/04-syscall-abi.md)
 | 3 | `MEMORY_REALLOC` | `ecx` = 指针，`edx` = 新字节数 | 新指针，失败返回 0；`ptr == 0` 等价于 malloc，`size == 0` 等价于 free |
 | 4 | `MEMORY_FREE` | `ecx` = 指针 | 0；`NULL` 或越界指针被静默忽略 |
 
-用户堆范围：`0x01000000`–`0x40000000`（`USER_HEAP_START`/`USER_HEAP_END`），按页分配并映射为 USER 页；块头 `struct user_block`（magic `0x55534552`），释放后进入空闲链表供复用，块所在的首页映射保留。超过堆跨度的请求在入口直接拒绝（`MEMORY_MALLOC`/`CALLOC`/`REALLOC` 返回 0）；`MEMORY_REALLOC`/`MEMORY_FREE` 在读取块头前会把指针范围校验到堆内。
+用户堆范围：`0x01000000`–`0x40000000`（`USER_HEAP_START`/`USER_HEAP_END`），按页分配并映射为 USER 页；返回指针是块数据区的页对齐起始地址。块元数据（`struct user_heap_node`：start/pages/size/free/next）位于内核空间，由 `kmalloc` 分配——绝不在用户页内，用户代码无法伪造分配器状态。释放后的块保留首页映射并进入按进程划分的空闲链表供复用；`MEMORY_FREE`/`MEMORY_REALLOC` 按 `start_addr` 精确匹配解析指针，其余一律静默忽略。超过堆跨度的请求在入口直接拒绝（`MEMORY_MALLOC`/`CALLOC`/`REALLOC` 返回 0）。
 
 ## `SYS_POWER`（4）
 
@@ -131,7 +131,6 @@ pending/blocked/handler 状态、Ctrl+C `SIGINT` 投递、经
 
 ## 已知限制（ABI 稳定化前需解决）
 
-- **用户堆元数据可被用户改写**：`MEMORY_FREE`/`MEMORY_REALLOC` 现已做指针范围检查并把拷贝量钳制到块的实际映射容量，但 `struct user_block`（magic/size/pages/next）位于用户可写页内，空闲链表遍历（`user_find_free`/`user_remove_free`/`user_restore_pages`）零校验——伪造 `next` 仍会让内核 panic（`kfault.elf` 测试覆盖）。根治需要把块元数据移出用户页。
 - **无 ABI 版本**：大类/子操作号是裸整数，无版本字段。
 - **错误语义不统一**：未定义大类与未知子操作返回 `-1`，内存操作失败返回 0（NULL），成功调用各自返回 0/指针/时间戳，调用方需逐个判断。
 - **阻塞调用只在等待点让出**：`IO_READ`/`IO_GETCHAR` 期间 IRQ0 照常触发，但 `ring3_timer_switch` 看到的是内核态帧而直接返回。`sys_gets`/`IO_GETCHAR` 的键盘等待与 `TIME_SLEEP` 睡眠都会经 yield 合作式让出：handler 回退 `eip` 越过 `int 0x80`，经 `syscall_switch_frame` 转入保存的内核帧，并返回打包好的 `(class << 8) | op` 字——桩把它写进帧的 `eax` 槽，重启的 `int 0x80` 再从 `ah`/`al` 解出同样的 class/op（`ecx`/`edx`/`esi` 参数保持不动；`ebx` 不属于 ABI）。`sys_gets` 另有按进程保存的续读状态，行中途让出不会丢已读字符；因此输入等待期间其它 Ring 3 进程可以运行，但做非等待工作的 syscall 仍不可被抢占。

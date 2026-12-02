@@ -83,13 +83,11 @@
 - 修复：`user_alloc`/`user_realloc` 入口拒绝 `size > USER_HEAP_END - USER_HEAP_START`（堆总跨度 ~1008 MiB，任何更大 size 本就不可能满足）；此后 `size+header+pad` 与 `pages*PAGE_SIZE` 均不再回绕，既有 `USER_HEAP_END` 边界检查恢复有效。QEMU 实测 `malloc/calloc(0xFFFFFF00)` 返回 NULL+ENOMEM。
 - 遗留同类：free-list 元数据信任问题单独立项为 P1-7。
 
-### P1-7 free-list 元数据存放在用户可写堆页，内核遍历零校验 ⬜（设计问题，非加校验可解）
+### P1-7 free-list 元数据存放在用户可写堆页，内核遍历零校验 ✅已修
 
 `struct user_block`（magic/size/pages/free/**next**）位于用户可写堆页内。`user_find_free`/`user_remove_free`/`user_restore_pages` 遍历 `block->next`、读取 `block->pages` 时**零校验**：用户 free 一个块后覆写其 `next` 为任意地址，下一次 `MEMORY_MALLOC` 让内核解引用 → `Illegal kernel page fault` panic（kfault.elf 现用此路径做 panic demo）。`user_free`/`user_realloc` 虽有 magic+范围校验，但只能挡"块头不在堆内"，挡不住"next 指向堆内未映射页/伪造 pages"。
 
-- **这不是加校验能根治的**：块头本身在用户地址空间，任何字段都可被改写；要让内核信任它就必须把元数据移出用户可写页（slab/专用元数据区，或块头放只读映射）。在此之前任何 Ring 3 程序都能 DoS 内核（panic 整机）。
-- 影响面：`next` 伪造 → 内核 panic；`pages`/`size` 伪造 → `user_free`/`user_realloc` 的 unmap/拷贝范围被钳到 `USER_HEAP_END`（P1-2 已加），最坏是误 unmap 同进程其它块的页（UAF 自伤）或 demand-map 放大内存压力。
-- 建议方向：将 `user_block` 元数据迁出用户页（如内核侧 slab 按 mm 分配），或至少把 free-list 改为内核数组/链表；工作量中等，需单独立项。
+修复（已落地）：`struct user_block` 及页内头整体删除，改为内核侧 `struct user_heap_node`（start_addr/pages/size/free/next，定义于 `include/mm/paging.h`），由 `kmalloc` 分配、挂在 `user_mm.heap_list` 上；`MEMORY_MALLOC` 返回页对齐的数据区起始地址（不再含块头）。`user_free`/`user_realloc` 按 `start_addr` 精确匹配节点，找不到或已释放则静默返回；释放的块保留首页映射、尾页 unmap 并归还 PMM，节点保留作缓存并移到链表头。`paging_mm_release` 在进程退出时遍历 `heap_list` 逐个 `kfree`（用户页由既有 PTE 遍历释放）。`user_realloc` 的拷贝上限改用内核可信的 `node->size`（≤ 块容量）。panic 测试载体随之失效：`kfault.elf`（fault_demo mode 4）已从 `fault_demo.asm`/`fat32_image.py` 移除，改由 `KERNEL_PAGEFAULT_DEMO=1` 构建的专用内核在 ring0 主动解引用 `0xDEADBEEF` 触发同一 `Illegal kernel page fault` panic 路径（`run_qemu_integration.py` 自动构建 `build/kfault-test/myos.bin`）。遗留说明：`heap_list` 节点数随进程历史分配数增长（每个曾分配过的 VA 区间一个节点），进程退出时统一回收，无泄漏。
 
 ---
 

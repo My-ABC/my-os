@@ -105,18 +105,29 @@ uint32_t paging_is_user_address(uint32_t virtual_addr);
 #define USER_HEAP_START 0x01000000U
 #define USER_HEAP_END   0x40000000U
 
-struct user_block;   /* defined in os/syscall.c; opaque to the mm layer */
+/* Kernel-side user-heap block metadata. The node lives in kernel
+ * memory (kmalloc), never in the user pages it describes, so a
+ * ring3 process cannot forge links or sizes that the allocator would
+ * then dereference. `start_addr`/`pages` describe the VA range;
+ * `size` is the last requested byte count; `free` marks reusable
+ * blocks whose first page stays mapped. */
+struct user_heap_node {
+    uint32_t start_addr;
+    uint32_t pages;
+    uint32_t size;
+    uint32_t free;
+    struct user_heap_node *next;
+};
 
 struct user_mm {
     uint32_t slot;
     uint32_t pdpt_phys;   /* value to load into CR3 */
     /* Per-process user-heap metadata. The heap lives in this mm's
-     * private address space, so the free list and bump pointer must be
-     * per-mm: a global list would let one process's free() publish
-     * block headers at VAs that are meaningless (or unmapped) under
-     * another process's CR3. */
+     * private address space, so the allocation list and bump pointer
+     * must be per-mm: a global list would let one process's free()
+     * publish state that is meaningless under another process's CR3. */
     uint32_t user_heap_next;
-    struct user_block *user_free_list;
+    struct user_heap_node *heap_list;
 };
 
 struct user_mm *paging_mm_create(void);

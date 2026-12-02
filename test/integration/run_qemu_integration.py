@@ -98,8 +98,19 @@ def run_main_session(qemu, kernel, disk, timeout):
 
 def run_kernel_fault_session(qemu, kernel, disk, timeout):
     # A kernel page fault panics and reboots the machine, so it gets a
-    # dedicated session after the main suite has finished.
-    run_session([check_kernel_fault_panic], qemu, kernel, disk, timeout)
+    # dedicated session after the main suite has finished. The user
+    # heap no longer keeps metadata in user-writable pages, so ring3
+    # cannot forge a kernel dereference anymore; build a dedicated
+    # kernel flavor that faults deliberately in ring0 at boot.
+    subprocess.run(
+        ["make", "build",
+         "BUILD_DIR=build/kfault-test",
+         "KERNEL=build/kfault-test/myos.bin",
+         "KERNEL_PAGEFAULT_DEMO=1"],
+        cwd=ROOT, check=True)
+    kfault_kernel = ROOT / "build" / "kfault-test" / "myos.bin"
+    run_session([check_kernel_fault_panic], qemu, str(kfault_kernel),
+                disk, timeout)
     print("✓ PASS: kernel-fault panic session", flush=True)
 
 
