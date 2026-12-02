@@ -11,11 +11,12 @@ from common import IntegrationFailure, ROOT
 
 
 class QemuSession:
-    def __init__(self, qemu, kernel, disk, timeout):
+    def __init__(self, qemu, kernel, disk, timeout, memory="128M"):
         self.qemu = qemu
         self.kernel = kernel
         self.disk = disk
         self.timeout = timeout
+        self.memory = memory
         self.deadline = time.monotonic() + timeout
         self.serial_data = bytearray()
         self.serial3_data = bytearray()  # COM3: Ring 3 IO_WRITE mirror
@@ -85,7 +86,7 @@ class QemuSession:
             qemu_path,
             "-machine", "pc,accel=tcg",
             "-rtc", "base=utc",
-            "-m", "128M",
+            "-m", self.memory,
             "-kernel", str(Path(self.kernel).resolve()),
             "-display", "none",
             "-no-reboot",

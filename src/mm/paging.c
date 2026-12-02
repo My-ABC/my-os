@@ -292,6 +292,7 @@ struct user_mm *paging_mm_create(void) {
         user_mm_objs[i].pdpt_phys = (uint32_t)mm_phys(&slot->pdpt);
         user_mm_objs[i].user_heap_next = USER_HEAP_START;
         user_mm_objs[i].heap_list = 0;
+        user_mm_objs[i].free_list = 0;
 
         /* Give every address space the same supervisor-only low 4 MiB
          * identity map: boot stubs, the initial kernel stack, and other
@@ -355,18 +356,18 @@ static int mm_ensure_pt(struct user_mm_slot *slot, uint32_t pd_index,
     return 1;
 }
 
-void paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
-                   uint64_t physical_addr, uint32_t flags) {
-    if (mm == 0) return;
+int paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
+                  uint64_t physical_addr, uint32_t flags) {
+    if (mm == 0) return 0;
     struct user_mm_slot *slot = mm_slot_of(mm);
-    if (slot == 0) return;
+    if (slot == 0) return 0;
     virtual_addr &= ~(PAGE_SIZE - 1U);
     physical_addr &= ~(uint64_t)(PAGE_SIZE - 1U);
     if (virtual_addr >= USER_MM_SPACE_LIMIT ||
         ((flags & PAGE_USER) != 0U && virtual_addr < 0x400000U) ||
         physical_addr >= PMM_PHYSICAL_CEILING) {
         serial_print("[PAGING] Refusing out-of-range user-mm map\n");
-        return;
+        return 0;
     }
 
     uint32_t pd_index = (virtual_addr >> 21) & 0x1FFU;
@@ -375,13 +376,13 @@ void paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
     uint32_t eflags = paging_disable_interrupts();
     if (!mm_ensure_pt(slot, pd_index, &pt_phys)) {
         paging_restore_interrupts(eflags);
-        return;
+        return 0;
     }
     struct page_table *pt =
         (struct page_table *)paging_map_physical(pt_phys);
     if (pt == NULL) {
         paging_restore_interrupts(eflags);
-        return;
+        return 0;
     }
     /* Refuse to overwrite a live PTE: silently replacing it would leak
      * the old physical page. Callers that need remap must unmap first. */
@@ -389,7 +390,7 @@ void paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
         paging_unmap_physical();
         paging_restore_interrupts(eflags);
         serial_print("[PAGING] Refusing to overwrite existing user PTE\n");
-        return;
+        return 0;
     }
     pt->entries[pt_index].value = (physical_addr & PAE_ADDRESS_MASK) |
         PAE_PRESENT |
@@ -399,6 +400,7 @@ void paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
     paging_unmap_physical();
     paging_flush_tlb(virtual_addr);
     paging_restore_interrupts(eflags);
+    return 1;
 }
 
 uint64_t paging_mm_get_phys(struct user_mm *mm, uint32_t virtual_addr) {
@@ -523,6 +525,7 @@ void paging_mm_release(struct user_mm *mm) {
         node = next;
     }
     mm->heap_list = 0;
+    mm->free_list = 0;
     memset(&slot->pdpt, 0, sizeof(slot->pdpt));
     slot->in_use = 0;
     paging_flush_tlb(0U);

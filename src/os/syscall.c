@@ -162,6 +162,9 @@ static uint32_t user_pages_for_size(uint32_t size) {
     return (size + PAGE_SIZE - 1U) / PAGE_SIZE;
 }
 
+static void user_unmap_tail(struct user_mm *mm,
+                            struct user_heap_node *node);
+
 /* Restore pages 1..pages-1 of a heap block: page 0 stays mapped even
  * while the block is free, so only the tail needs demand mapping. */
 static uint32_t user_restore_pages(struct user_mm *mm,
@@ -171,10 +174,15 @@ static uint32_t user_restore_pages(struct user_mm *mm,
         if (paging_mm_get_phys(mm, virtual_addr) == 0U) {
             uint64_t physical = pmm_alloc_page();
             if (physical == 0U) {
+                user_unmap_tail(mm, node);
                 return 0;
             }
-            paging_mm_map(mm, virtual_addr, physical,
-                          PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER);
+            if (!paging_mm_map(mm, virtual_addr, physical,
+                               PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER)) {
+                pmm_free_page(physical);
+                user_unmap_tail(mm, node);
+                return 0;
+            }
         }
     }
     return 1;
@@ -190,6 +198,22 @@ static void user_unmap_tail(struct user_mm *mm,
         if (physical_addr != 0U) {
             pmm_free_page(physical_addr & ~(uint64_t)(PAGE_SIZE - 1U));
         }
+    }
+}
+
+/* Roll back pages mapped by an allocation attempt. The caller passes only
+ * the prefix whose paging_mm_map calls succeeded. */
+static void user_release_mapped_pages(struct user_mm *mm,
+                                      uint32_t start_addr,
+                                      uint32_t pages) {
+    for (uint32_t page = 0; page < pages; ++page) {
+        uint32_t virtual_addr = start_addr + page * PAGE_SIZE;
+        uint64_t physical_addr = paging_mm_get_phys(mm, virtual_addr);
+        if (physical_addr == 0U) {
+            continue;
+        }
+        paging_mm_unmap(mm, virtual_addr);
+        pmm_free_page(physical_addr & ~(uint64_t)(PAGE_SIZE - 1U));
     }
 }
 
@@ -218,17 +242,20 @@ static void *user_alloc(struct user_mm *mm, uint32_t size) {
 
     uint32_t pages = user_pages_for_size(size);
 
-    /* First-fit reuse of a freed block. The node — and therefore
-     * pages/size/next — lives in kernel memory, so nothing the user
-     * writes into its own pages can corrupt the search. */
-    for (struct user_heap_node *node = mm->heap_list; node != 0;
-         node = node->next) {
-        if (node->free == 0U || node->pages < pages) {
+    /* First-fit reuse of cached free nodes; all list links and allocation
+     * metadata stay in kernel memory and cannot be forged by the user. */
+    struct user_heap_node **free_link = &mm->free_list;
+    while (*free_link != 0) {
+        struct user_heap_node *node = *free_link;
+        if (node->pages < pages) {
+            free_link = &node->free_next;
             continue;
         }
         if (!user_restore_pages(mm, node)) {
             return 0;
         }
+        *free_link = node->free_next;
+        node->free_next = 0;
         node->free = 0;
         node->size = size;
         return (void *)(uint32_t)node->start_addr;
@@ -251,20 +278,17 @@ static void *user_alloc(struct user_mm *mm, uint32_t size) {
     for (uint32_t page = 0; page < pages; ++page) {
         uint64_t physical = pmm_alloc_page();
         if (physical == 0U) {
-            while (page > 0U) {
-                --page;
-                uint32_t virtual_addr = address + page * PAGE_SIZE;
-                uint64_t physical_addr = paging_mm_get_phys(mm, virtual_addr);
-                paging_mm_unmap(mm, virtual_addr);
-                if (physical_addr != 0U) {
-                    pmm_free_page(physical_addr & ~(uint64_t)(PAGE_SIZE - 1U));
-                }
-            }
+            user_release_mapped_pages(mm, address, page);
             kfree(node);
             return 0;
         }
-        paging_mm_map(mm, address + page * PAGE_SIZE, physical,
-                      PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER);
+        if (!paging_mm_map(mm, address + page * PAGE_SIZE, physical,
+                           PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER)) {
+            pmm_free_page(physical);
+            user_release_mapped_pages(mm, address, page);
+            kfree(node);
+            return 0;
+        }
     }
 
     node->start_addr = address;
@@ -272,6 +296,7 @@ static void *user_alloc(struct user_mm *mm, uint32_t size) {
     node->size = size;
     node->free = 0;
     node->next = mm->heap_list;
+    node->free_next = 0;
     mm->heap_list = node;
     mm->user_heap_next = address + pages * PAGE_SIZE;
     return (void *)(uint32_t)address;
@@ -293,18 +318,8 @@ static void user_free(struct user_mm *mm, void *ptr) {
     user_unmap_tail(mm, node);
     node->free = 1;
     node->size = 0;
-
-    /* Move to the head so first-fit reuse finds it immediately,
-     * matching the old free-list push-front behavior. */
-    struct user_heap_node **link = &mm->heap_list;
-    while (*link != 0 && *link != node) {
-        link = &(*link)->next;
-    }
-    if (*link == node) {
-        *link = node->next;
-        node->next = mm->heap_list;
-        mm->heap_list = node;
-    }
+    node->free_next = mm->free_list;
+    mm->free_list = node;
 }
 
 static void *user_realloc(struct user_mm *mm, void *ptr, uint32_t size) {

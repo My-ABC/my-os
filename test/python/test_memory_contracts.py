@@ -74,6 +74,27 @@ class MemoryContractTests(unittest.TestCase):
         for call in ("SYS_IO", "SYS_PROCESS", "SYS_MEMORY", "SYS_POWER"):
             self.assertIn("case " + call, body)
 
+    def test_user_heap_checks_mapping_failures_and_rolls_back_new_pages(self):
+        syscall = source("src/os/syscall.c")
+        paging_header = source("include/mm/paging.h")
+        self.assertIn("int paging_mm_map(", paging_header)
+        alloc = function_body(syscall, "user_alloc")
+        restore = function_body(syscall, "user_restore_pages")
+        rollback = function_body(syscall, "user_release_mapped_pages")
+        self.assertIn("if (!paging_mm_map", alloc)
+        self.assertIn("pmm_free_page(physical)", alloc)
+        self.assertIn("user_release_mapped_pages(mm, address, page)", alloc)
+        self.assertIn("if (!paging_mm_map", restore)
+        self.assertIn("pmm_free_page(physical)", restore)
+        self.assertIn("user_unmap_tail(mm, node)", restore)
+        self.assertIn("paging_mm_unmap(mm, virtual_addr)", rollback)
+        self.assertIn("pmm_free_page(physical_addr", rollback)
+        self.assertIn("mm->free_list", alloc)
+        self.assertIn("node->free_next", alloc)
+        paging = source("src/mm/paging.c")
+        self.assertIn("user_mm_objs[i].free_list = 0", paging)
+        self.assertIn("mm->free_list = 0", function_body(paging, "paging_mm_release"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
