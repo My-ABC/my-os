@@ -2,6 +2,7 @@
 #include "serial.h"
 #include "string.h"
 #include "pmm.h"
+#include "heap.h"
 
 #define KERNEL_VIRT_BASE 0xC0000000U
 #define KERNEL_PHYS_BASE 0x00100000U
@@ -290,7 +291,7 @@ struct user_mm *paging_mm_create(void) {
         user_mm_objs[i].slot = i;
         user_mm_objs[i].pdpt_phys = (uint32_t)mm_phys(&slot->pdpt);
         user_mm_objs[i].user_heap_next = USER_HEAP_START;
-        user_mm_objs[i].user_free_list = 0;
+        user_mm_objs[i].heap_list = 0;
 
         /* Give every address space the same supervisor-only low 4 MiB
          * identity map: boot stubs, the initial kernel stack, and other
@@ -512,6 +513,16 @@ void paging_mm_release(struct user_mm *mm) {
         pmm_free_page(pt_phys);
         pde->value = 0U;
     }
+    /* Free the kernel-side heap nodes. The user pages themselves were
+     * already released by the PTE walk above (every present non-borrowed
+     * entry), so this only drops the allocator metadata. */
+    struct user_heap_node *node = mm->heap_list;
+    while (node != 0) {
+        struct user_heap_node *next = node->next;
+        kfree(node);
+        node = next;
+    }
+    mm->heap_list = 0;
     memset(&slot->pdpt, 0, sizeof(slot->pdpt));
     slot->in_use = 0;
     paging_flush_tlb(0U);

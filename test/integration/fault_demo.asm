@@ -11,9 +11,6 @@ global fault_demo_end
 ;   1 = faultu.elf : print a marker, then touch an unregistered user address
 ;   2 = faultp.elf : print a marker, then write to its own read-only code page
 ;   3 = oom.elf    : exhaust the user heap, then fault until demand mapping fails
-;   4 = kfault.elf : forge a freed heap block's free-list `next` pointer
-;                    so the next malloc makes user_find_free dereference
-;                    it in kernel mode (panic demo)
 %ifndef FAULT_MODE
 %define FAULT_MODE 0
 %endif
@@ -109,26 +106,10 @@ fault_demo_code:
     cmp edi, 0x3FF00000
     jb .touch
 %else
-    mov eax, (SYS_IO << 8) | IO_WRITE
-    mov ecx, kfault_msg + VBASE
-    int 0x80
-    ; user_block headers live in user-writable heap pages and
-    ; user_find_free/user_remove_free walk block->next with no
-    ; validation. Free a 1-page block, overwrite its `next` field
-    ; (header+16 == ptr-4) with an unmapped address, then malloc a
-    ; 2-page block: the search advances past our block and the kernel
-    ; dereferences 0xDEADBEEF -> illegal kernel page fault -> panic.
-    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
-    mov ecx, 64
-    int 0x80
-    mov esi, eax              ; esi = payload ptr A
-    mov eax, (SYS_MEMORY << 8) | MEMORY_FREE
-    mov ecx, esi
-    int 0x80
-    mov dword [esi - 4], 0xDEADBEEF
-    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
-    mov ecx, 5000             ; needs 2 pages > block->pages (1)
-    int 0x80
+    ; Heap free-list metadata moved to kernel memory (P1-7), so the
+    ; forged-`next` kernel panic demo is no longer expressible here;
+    ; the panic path is covered by the KERNEL_PAGEFAULT_DEMO build.
+    %error "unknown FAULT_MODE"
 %endif
 .halt:
     jmp .halt
@@ -137,7 +118,6 @@ stack_ok:     db "STACK-OK", 10, 0
 unmapped_msg: db "UNMAPPED-NEXT", 10, 0
 prot_msg:     db "PROT-NEXT", 10, 0
 oom_msg:      db "OOM-NEXT", 10, 0
-kfault_msg:   db "KFAULT-NEXT", 10, 0
 
     times 0x200 - ($ - fault_demo_start) db 0
 fault_demo_end:

@@ -316,6 +316,19 @@ void kmain(uint32_t multiboot_info) {
     vga_print("Triggering INT3 (panic demo)\n");
     __asm__ volatile ("int $0x03");
 #endif
+#ifdef KERNEL_PAGEFAULT_DEMO
+    /* The ring3 heap no longer keeps allocator metadata in
+     * user-writable pages, so a forged free-list link can no longer
+     * panic the kernel. This build flavor faults deliberately in
+     * ring0 instead, so the integration suite can still exercise the
+     * kernel page-fault panic path. 0xDEADBEEF is above USER_SPACE_END
+     * and outside every kernel mapping. */
+    vga_print("Triggering kernel page fault (panic demo)\n");
+    {
+        volatile uint32_t *bad = (volatile uint32_t *)0xDEADBEEFU;
+        (void)*bad;
+    }
+#endif
 #ifdef ELF_DEMO
     vga_print("Loading built-in ELF demo\n");
     cmd_elf(0, 0);

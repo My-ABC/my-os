@@ -26,6 +26,11 @@ ifdef PANIC_DEMO
 CFLAGS += -DPANIC_DEMO
 endif
 
+# KERNEL_PAGEFAULT_DEMO=1 时内核启动后主动触发 ring0 页错误, 用于测试 panic 路径
+ifdef KERNEL_PAGEFAULT_DEMO
+CFLAGS += -DKERNEL_PAGEFAULT_DEMO
+endif
+
 ifdef KEYBOARD_DEMO
 CFLAGS += -DKEYBOARD_DEMO
 endif

@@ -65,7 +65,7 @@ Definitions live in `include/os/syscall.h`, implementation in `src/os/syscall.c`
 | 3 | `MEMORY_REALLOC` | `ecx` = pointer, `edx` = new byte count | new pointer, 0 on failure; `ptr == 0` behaves like malloc, `size == 0` behaves like free |
 | 4 | `MEMORY_FREE` | `ecx` = pointer | 0; `NULL` or out-of-range pointers are silently ignored |
 
-User heap range: `0x01000000`–`0x40000000` (`USER_HEAP_START`/`USER_HEAP_END`), allocated and mapped page-by-page as USER pages; each block has a `struct user_block` header (magic `0x55534552`), and freed blocks go on a free list for reuse while the block's first page stays mapped. Requests larger than the heap span are rejected up front (`MEMORY_MALLOC`/`CALLOC`/`REALLOC` return 0), and `MEMORY_REALLOC`/`MEMORY_FREE` range-check the pointer against the heap before reading the block header.
+User heap range: `0x01000000`–`0x40000000` (`USER_HEAP_START`/`USER_HEAP_END`), allocated and mapped page-by-page as USER pages; the returned pointer is the page-aligned start of the block's data area. Block metadata (`struct user_heap_node`: start/pages/size/free/next) lives in kernel memory allocated with `kmalloc` — never in the user pages — so user code cannot forge allocator state. Freed blocks keep their first page mapped and go on a per-process free list for reuse; `MEMORY_FREE`/`MEMORY_REALLOC` resolve the pointer by exact `start_addr` match and silently ignore anything else. Requests larger than the heap span are rejected up front (`MEMORY_MALLOC`/`CALLOC`/`REALLOC` return 0).
 
 ## `SYS_POWER` (4)
 
@@ -131,7 +131,6 @@ and current limitations.
 
 ## Known limitations (to resolve before stabilizing the ABI)
 
-- **User heap metadata is user-writable**: `MEMORY_FREE`/`MEMORY_REALLOC` now range-check the pointer and clamp copies to the block's mapped capacity, but `struct user_block` (magic/size/pages/next) lives in user-writable pages and the free-list walk (`user_find_free`/`user_remove_free`/`user_restore_pages`) performs no validation — a forged `next` still panics the kernel (`kfault.elf` test). The real fix requires moving block metadata out of user pages.
 - **No ABI versioning**: class/sub-operation numbers are bare integers with no version field.
 - **Non-uniform error semantics**: undefined classes and unknown sub-operations return `-1`, memory-operation failures return 0 (NULL), and successful calls return 0/pointer/timestamp depending on the call; callers must check each one.
 - **Blocking calls yield only at wait points**: IRQ0 still fires during `IO_READ`/`IO_GETCHAR`, but `ring3_timer_switch` sees a kernel-mode frame and returns without switching. The keyboard waits inside `sys_gets`/`IO_GETCHAR` and the `TIME_SLEEP` park do yield cooperatively: the handler rewinds `eip` past `int 0x80`, diverts to a saved kernel frame via `syscall_switch_frame`, and returns the packed `(class << 8) | op` word — the stub writes it into the frame's `eax` slot, so the restarted `int 0x80` re-decodes the same class/op from `ah`/`al` (arguments in `ecx`/`edx`/`esi` are preserved; `ebx` is not part of the ABI). `sys_gets` additionally keeps per-process resume state so a mid-line yield does not drop consumed characters; other Ring 3 processes therefore run while input is pending, but a syscall doing non-wait work still cannot be preempted.

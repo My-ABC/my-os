@@ -267,25 +267,14 @@ def check_user_oom(session):
 
 
 def check_kernel_fault_panic(session):
-    # kfault.elf frees a heap block, overwrites its free-list `next`
-    # pointer with an unmapped address, then mallocs: user_find_free
-    # walks the forged link and dereferences it in kernel mode, which
-    # must panic. (P1-2 closed the MEMORY_REALLOC bad-pointer path.)
-    # A panic reboots the machine, so this scenario needs a fresh session
-    # and must run after all other checks.
-    session.wait_for("MyOS v0.0.1", timeout=15)
-    session.wait_for(
-        "[DISK] ATA primary master and FAT32 filesystem initialized",
-        timeout=10,
-    )
-    session.read_serial(0.5)
-    session.send_line("echo panic-suite-ready")
-    session.wait_for("panic-suite-ready")
-
+    # The user-heap free-list metadata now lives in kernel memory, so
+    # ring3 can no longer forge a kernel dereference. The session boots
+    # a dedicated KERNEL_PAGEFAULT_DEMO build that faults deliberately
+    # in ring0 during startup; the panic handler must still fire.
+    # A panic reboots the machine, so this scenario needs a fresh
+    # session and must run after all other checks.
     panic_start = len(session.serial_data)
-    session.send_line("run kfault.elf")
-    session.wait_for_regex(rb"KFAULT-NEXT", start=panic_start, timeout=10)
-    session.wait_for("*** STOP: KERNEL PANIC ***", timeout=10)
+    session.wait_for("*** STOP: KERNEL PANIC ***", timeout=20)
     session.wait_for_regex(
         rb"Illegal kernel page fault", start=panic_start, timeout=10,
     )

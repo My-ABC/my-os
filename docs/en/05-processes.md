@@ -73,9 +73,12 @@ caller's vt). Shell paths that use it:
 The per-process heap (`0x01000000`–`0x40000000`) is managed by
 `user_alloc`/`user_free`/`user_realloc` in `src/os/syscall.c`:
 
-- `MEMORY_REALLOC` validates at entry that `ptr` lies in
-  `[USER_HEAP_START + sizeof(user_block), USER_HEAP_END)`, returning 0
-  otherwise — checked before the block magic is read (P1-2).
+- `MEMORY_FREE`/`MEMORY_REALLOC` resolve `ptr` by exact `start_addr`
+  match against the per-process `heap_list` of kernel-side
+  `struct user_heap_node`s; anything else returns 0 / is ignored.
+  Block metadata lives in kernel memory (`kmalloc`), not in the user
+  pages, and `paging_mm_release` frees every node on process exit
+  (P1-2, P1-7).
 - On spawn failure, `paging_mm_create`'s `mm_fail` path frees any page
   tables already allocated, clears the slot, and tries the next one —
   it never returns a half-built address space (P2-8).

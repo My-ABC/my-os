@@ -18,7 +18,6 @@
 #include "fs_lock.h"
 #include "vt.h"
 
-#define USER_BLOCK_MAGIC 0x55534552U
 #define SYSFS_MAX_FDS 8U
 #define SYSFS_PATH_MAX 128U
 
@@ -159,46 +158,16 @@ struct sysfs_fd {
 
 static struct sysfs_fd sysfs_fds[SYSFS_MAX_FDS];
 
-struct user_block {
-    uint32_t magic;
-    uint32_t size;
-    uint32_t pages;
-    uint32_t free;
-    struct user_block *next;
-};
-
 static uint32_t user_pages_for_size(uint32_t size) {
-    return (size + sizeof(struct user_block) + PAGE_SIZE - 1U) / PAGE_SIZE;
+    return (size + PAGE_SIZE - 1U) / PAGE_SIZE;
 }
 
-static struct user_block *user_find_free(struct user_mm *mm,
-                                         uint32_t pages) {
-    struct user_block *block = mm->user_free_list;
-    while (block != 0) {
-        if (block->pages >= pages) {
-            return block;
-        }
-        block = block->next;
-    }
-    return 0;
-}
-
-static void user_remove_free(struct user_mm *mm, struct user_block *block) {
-    struct user_block **current = &mm->user_free_list;
-    while (*current != 0 && *current != block) {
-        current = &(*current)->next;
-    }
-    if (*current == block) {
-        *current = block->next;
-        block->next = 0;
-    }
-}
-
+/* Restore pages 1..pages-1 of a heap block: page 0 stays mapped even
+ * while the block is free, so only the tail needs demand mapping. */
 static uint32_t user_restore_pages(struct user_mm *mm,
-                                   struct user_block *block) {
-    uint32_t block_addr = (uint32_t)block;
-    for (uint32_t page = 1U; page < block->pages; ++page) {
-        uint32_t virtual_addr = block_addr + page * PAGE_SIZE;
+                                   struct user_heap_node *node) {
+    for (uint32_t page = 1U; page < node->pages; ++page) {
+        uint32_t virtual_addr = node->start_addr + page * PAGE_SIZE;
         if (paging_mm_get_phys(mm, virtual_addr) == 0U) {
             uint64_t physical = pmm_alloc_page();
             if (physical == 0U) {
@@ -211,37 +180,71 @@ static uint32_t user_restore_pages(struct user_mm *mm,
     return 1;
 }
 
+/* Unmap pages 1..pages-1 and return their frames to the PMM. */
+static void user_unmap_tail(struct user_mm *mm,
+                            struct user_heap_node *node) {
+    for (uint32_t page = 1U; page < node->pages; ++page) {
+        uint32_t virtual_addr = node->start_addr + page * PAGE_SIZE;
+        uint64_t physical_addr = paging_mm_get_phys(mm, virtual_addr);
+        paging_mm_unmap(mm, virtual_addr);
+        if (physical_addr != 0U) {
+            pmm_free_page(physical_addr & ~(uint64_t)(PAGE_SIZE - 1U));
+        }
+    }
+}
+
+static struct user_heap_node *user_find_node(struct user_mm *mm,
+                                             uint32_t start_addr) {
+    struct user_heap_node *node = mm->heap_list;
+    while (node != 0) {
+        if (node->start_addr == start_addr) {
+            return node;
+        }
+        node = node->next;
+    }
+    return 0;
+}
+
 static void *user_alloc(struct user_mm *mm, uint32_t size) {
     if (mm == 0) {
         return 0;
     }
     /* Reject up front anything that can never fit: the heap spans less
-     * than 1 GiB, and both user_pages_for_size (size + header + pad)
-     * and pages * PAGE_SIZE are computed in 32 bits — a huge size
-     * wraps pages to 0 and the bounds check below, which "succeeds"
-     * with a zero-page block. */
+     * than 1 GiB, and pages * PAGE_SIZE is computed in 32 bits — a
+     * huge size must not wrap the bounds check below. */
     if (size == 0U || size > USER_HEAP_END - USER_HEAP_START) {
         return 0;
     }
 
     uint32_t pages = user_pages_for_size(size);
-    struct user_block *block = user_find_free(mm, pages);
-    if (block != 0) {
-        user_remove_free(mm, block);
-        if (!user_restore_pages(mm, block)) {
-            block->free = 1;
-            block->next = mm->user_free_list;
-            mm->user_free_list = block;
+
+    /* First-fit reuse of a freed block. The node — and therefore
+     * pages/size/next — lives in kernel memory, so nothing the user
+     * writes into its own pages can corrupt the search. */
+    for (struct user_heap_node *node = mm->heap_list; node != 0;
+         node = node->next) {
+        if (node->free == 0U || node->pages < pages) {
+            continue;
+        }
+        if (!user_restore_pages(mm, node)) {
             return 0;
         }
-        block->free = 0;
-        block->size = size;
-        return (void *)((uint32_t)block + sizeof(struct user_block));
+        node->free = 0;
+        node->size = size;
+        return (void *)(uint32_t)node->start_addr;
     }
 
     uint32_t address = (mm->user_heap_next + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
     if (address < USER_HEAP_START || address + pages * PAGE_SIZE < address ||
         address + pages * PAGE_SIZE > USER_HEAP_END) {
+        return 0;
+    }
+
+    /* Allocate the kernel-side node first so a kmalloc failure does
+     * not leave freshly mapped pages behind. */
+    struct user_heap_node *node =
+        (struct user_heap_node *)kmalloc(sizeof(*node));
+    if (node == 0) {
         return 0;
     }
 
@@ -257,56 +260,51 @@ static void *user_alloc(struct user_mm *mm, uint32_t size) {
                     pmm_free_page(physical_addr & ~(uint64_t)(PAGE_SIZE - 1U));
                 }
             }
+            kfree(node);
             return 0;
         }
         paging_mm_map(mm, address + page * PAGE_SIZE, physical,
                       PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER);
     }
 
-    block = (struct user_block *)address;
-    block->magic = USER_BLOCK_MAGIC;
-    block->size = size;
-    block->pages = pages;
-    block->free = 0;
-    block->next = 0;
+    node->start_addr = address;
+    node->pages = pages;
+    node->size = size;
+    node->free = 0;
+    node->next = mm->heap_list;
+    mm->heap_list = node;
     mm->user_heap_next = address + pages * PAGE_SIZE;
-    return (void *)(address + sizeof(struct user_block));
+    return (void *)(uint32_t)address;
 }
 
 static void user_free(struct user_mm *mm, void *ptr) {
     if (ptr == 0 || mm == 0) {
         return;
     }
-    uint32_t address = (uint32_t)ptr;
-    if (address < USER_HEAP_START + sizeof(struct user_block) || address >= USER_HEAP_END) {
+    /* ptr IS the data pointer: it must equal a live node's
+     * start_addr. Anything else — interior pointers, foreign
+     * addresses, already-freed blocks — is ignored. */
+    struct user_heap_node *node =
+        user_find_node(mm, (uint32_t)ptr);
+    if (node == 0 || node->free != 0U) {
         return;
     }
 
-    struct user_block *block = (struct user_block *)(address - sizeof(struct user_block));
-    if (block->magic != USER_BLOCK_MAGIC || block->free != 0U) {
-        return;
-    }
-    /* block->pages is read from user memory; a corrupt value would make
-     * the unmap loop walk far outside the heap. Reject zero and any
-     * range that does not fit inside USER_HEAP_END. */
-    if (block->pages == 0U ||
-        (uint64_t)(uint32_t)block + (uint64_t)block->pages * PAGE_SIZE >
-            USER_HEAP_END) {
-        return;
-    }
+    user_unmap_tail(mm, node);
+    node->free = 1;
+    node->size = 0;
 
-    for (uint32_t page = 1U; page < block->pages; ++page) {
-        uint32_t virtual_addr = (uint32_t)block + page * PAGE_SIZE;
-        uint64_t physical_addr = paging_mm_get_phys(mm, virtual_addr);
-        paging_mm_unmap(mm, virtual_addr);
-        if (physical_addr != 0U) {
-            pmm_free_page(physical_addr & ~(uint64_t)(PAGE_SIZE - 1U));
-        }
+    /* Move to the head so first-fit reuse finds it immediately,
+     * matching the old free-list push-front behavior. */
+    struct user_heap_node **link = &mm->heap_list;
+    while (*link != 0 && *link != node) {
+        link = &(*link)->next;
     }
-
-    block->free = 1;
-    block->next = mm->user_free_list;
-    mm->user_free_list = block;
+    if (*link == node) {
+        *link = node->next;
+        node->next = mm->heap_list;
+        mm->heap_list = node;
+    }
 }
 
 static void *user_realloc(struct user_mm *mm, void *ptr, uint32_t size) {
@@ -321,29 +319,19 @@ static void *user_realloc(struct user_mm *mm, void *ptr, uint32_t size) {
         return 0;
     }
     /* Same overflow guard as user_alloc: user_pages_for_size(size)
-     * wraps to 0 for huge sizes, which would take the "shrink" branch
-     * and stamp block->size with the huge value. */
+     * must not wrap the comparison below. */
     if (size > USER_HEAP_END - USER_HEAP_START) {
         return 0;
     }
 
-    /* Range-check before dereferencing the header, same contract as
-     * user_free: ptr must point just past a user_block inside the
-     * heap, otherwise the magic/pages reads below fault in kernel
-     * mode. */
-    uint32_t ptr_addr = (uint32_t)ptr;
-    if (ptr_addr < USER_HEAP_START + sizeof(struct user_block) ||
-        ptr_addr >= USER_HEAP_END) {
+    struct user_heap_node *node =
+        user_find_node(mm, (uint32_t)ptr);
+    if (node == 0 || node->free != 0U) {
         return 0;
     }
 
-    struct user_block *block = (struct user_block *)(ptr_addr - sizeof(struct user_block));
-    if (block->magic != USER_BLOCK_MAGIC || block->free != 0U) {
-        return 0;
-    }
-
-    if (user_pages_for_size(size) <= block->pages) {
-        block->size = size;
+    if (user_pages_for_size(size) <= node->pages) {
+        node->size = size;
         return ptr;
     }
 
@@ -351,17 +339,10 @@ static void *user_realloc(struct user_mm *mm, void *ptr, uint32_t size) {
     if (new_ptr == 0) {
         return 0;
     }
-    /* block->size and block->pages live in user-writable memory and
-     * can be forged: bound the copy by the block's extent clamped to
-     * the heap end, not by the recorded fields. */
-    uint32_t max_pages = (USER_HEAP_END - (uint32_t)block) / PAGE_SIZE;
-    uint32_t cap_pages = block->pages < max_pages ? block->pages : max_pages;
-    uint32_t capacity = cap_pages == 0U ? 0U
-        : cap_pages * PAGE_SIZE - (uint32_t)sizeof(struct user_block);
-    uint32_t copy_size = block->size < size ? block->size : size;
-    if (copy_size > capacity) {
-        copy_size = capacity;
-    }
+    /* node->size is kernel-trusted metadata: it was a validated
+     * request size and never exceeds the block's mapped capacity
+     * (pages * PAGE_SIZE), so the copy stays inside live user pages. */
+    uint32_t copy_size = node->size < size ? node->size : size;
     memcpy(new_ptr, ptr, copy_size);
     user_free(mm, ptr);
     return new_ptr;
