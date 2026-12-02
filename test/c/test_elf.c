@@ -126,12 +126,13 @@ uint64_t paging_mm_get_phys(struct user_mm *mm, uint32_t address) {
     return 0U;
 }
 
-void paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
-                   uint64_t physical_addr, uint32_t flags) {
+int paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
+                  uint64_t physical_addr, uint32_t flags) {
     (void)mm;
     (void)virtual_addr;
     (void)physical_addr;
     (void)flags;
+    return 1;
 }
 
 void paging_mm_release(struct user_mm *mm) {

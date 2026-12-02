@@ -60,8 +60,8 @@ def _run_check(check, session):
         check(session)
 
 
-def run_session(checks, qemu, kernel, disk, timeout):
-    session = QemuSession(qemu, kernel, disk, timeout)
+def run_session(checks, qemu, kernel, disk, timeout, memory="128M"):
+    session = QemuSession(qemu, kernel, disk, timeout, memory)
     try:
         session.start()
         for check in checks:
@@ -89,11 +89,18 @@ def run_main_session(qemu, kernel, disk, timeout):
             check_signal_forged_useresp,
             check_elf_trampoline_reject,
             check_heap_isolation,
-            check_user_oom,
         ],
         qemu, kernel, disk, timeout,
     )
     print("✓ PASS: QEMU integration suite", flush=True)
+
+
+def run_oom_session(qemu, kernel, disk, timeout):
+    # Keep the physical-memory exhaustion check quick under TCG; it
+    # exercises the same PMM failure path with less paging work.
+    run_session([check_startup, check_user_oom], qemu, kernel, disk,
+                timeout, memory="32M")
+    print("✓ PASS: QEMU user-heap OOM session", flush=True)
 
 
 def run_kernel_fault_session(qemu, kernel, disk, timeout):
@@ -156,6 +163,7 @@ def main():
     try:
         create_test_disk(tempdir.name)
         run_main_session(args.qemu, args.kernel, disk, args.timeout)
+        run_oom_session(args.qemu, args.kernel, disk, args.timeout)
         run_kernel_fault_session(args.qemu, args.kernel, disk, args.timeout)
         run_vt_fallback_session(args.qemu, args.kernel, args.timeout)
         run_vt_heap_session(args.qemu, args.kernel, args.timeout)

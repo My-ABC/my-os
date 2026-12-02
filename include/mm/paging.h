@@ -117,6 +117,7 @@ struct user_heap_node {
     uint32_t size;
     uint32_t free;
     struct user_heap_node *next;
+    struct user_heap_node *free_next;
 };
 
 struct user_mm {
@@ -128,12 +129,15 @@ struct user_mm {
      * publish state that is meaningless under another process's CR3. */
     uint32_t user_heap_next;
     struct user_heap_node *heap_list;
+    struct user_heap_node *free_list;
 };
 
 struct user_mm *paging_mm_create(void);
 void paging_mm_release(struct user_mm *mm);
-void paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
-                   uint64_t physical_addr, uint32_t flags);
+/* Returns 1 when the user mapping was installed, 0 on invalid input,
+ * page-table allocation failure, or an already-mapped virtual address. */
+int paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
+                  uint64_t physical_addr, uint32_t flags);
 void paging_mm_unmap(struct user_mm *mm, uint32_t virtual_addr);
 uint64_t paging_mm_get_phys(struct user_mm *mm, uint32_t virtual_addr);
 uint64_t paging_mm_get_pte(struct user_mm *mm, uint32_t virtual_addr);
