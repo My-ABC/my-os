@@ -91,10 +91,13 @@ with `qemu-system-i386 -drive file=build/boot.img,format=raw,if=ide`:
 int13 EDD's DAP uses a 16:16 `seg:off` buffer, capping linear addresses
 at ~`0x10FFEF`, so the kernel cannot be read directly to `0x100000`.
 Stage-2 reads ≤127-sector chunks into a bounce buffer at `0x10000` and
-copies them up with 32-bit `rep movsb` in flat real mode. Serial output is verbose: `[s1]` stage-1 lines (COM1, A20, drive
+copies each chunk up with `rep movsd` inside a brief protected-mode
+excursion (`pm_copy`): real-mode segments are limited to 64 KiB, so a
+32-bit `rep movsb` in real mode would fault on the segment limit. Serial
+output is verbose: `[s1]` stage-1 lines (COM1, A20, drive
 letter, stage-2 CHS read), `[s2]` stage-2 lines (E820 region
 count, mmap entries, EDD check, kernel byte/sector counts,
-per-chunk `LBA=`/`count=` progress, load/PM handoff). Failures print a
+load/PM handoff). Failures print a
 descriptive `[s1]`/`[s2]`/`[boot] FAILED` line and halt. The handoff contract is `eax=0x2BADB002`,
 `ebx=0xA000` (Multiboot info), then `jmp 0x101000` (`start`).
 

@@ -11,7 +11,8 @@
 ;
 ; 注意：int13 EDD 的 DAP 是 seg:off 16:16，缓冲区线性地址上限约
 ; 0x10FFEF，无法直接写 0x100000+。因此内核分块读到低内存 bounce
-; buffer（0x10000），再用 flat-real-mode 的 32 位 rep movsb 拷到高位。
+; buffer（0x10000），再由 pm_copy 切入保护模式用 rep movsd 拷到高位
+; （实模式段上限 64 KiB，a32 rep movsb 会触发段界限异常 -> triple fault）。
 ; （EDD AH=41h/42h 仅硬盘支持；SeaBIOS 软盘无 EDD，软盘路径不可行——
 ;   QEMU 软盘最大 2.88MB，内核 raw > 5MB。）
 
@@ -253,6 +254,11 @@ times 512-($ - $$) db 0
 stage2:
     mov si, msg_s2
     call puts
+    ; Fix: BIOS int13 (stage2 load) may clobber DS/ES — reset them
+    ; before any DS:SI / ES:DI memory reference in stage2.
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
 
     ; E820：BIOS 中断 15h EAX=0xE820 收集物理内存图
     mov di, 0x9000
@@ -280,6 +286,11 @@ stage2:
     call putdec
     mov si, msg_nl
     call puts
+    ; Fix: int 0x15 E820 may clobber DS/ES; the conversion loop below
+    ; dereferences DS:SI/ES:DI heavily, so reset both explicitly.
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
 
     ; E820 → Multiboot mmap 格式到 0x9800
     mov si, 0x9000
@@ -361,7 +372,11 @@ edd_ok:
     call putdec
     mov si, msg_ksize3
     call puts
-    mov edi, 0x100000           ; 目标物理地址
+    ; Preload GDTR once: pm_copy enters protected mode for every
+    ; bounce->target chunk copy (real-mode segments cannot address
+    ; above ~0x10FFEF and a 64 KiB limit would #GP -> triple fault).
+    lgdt [gdt_desc]
+    mov edi, 0x100000           ; 目标物理地址（edi 跨块持续前进）
     mov dword [0x508], 2048     ; 起始 LBA
     cld
 
@@ -373,28 +388,17 @@ edd_ok:
     jbe .cnt_ok
     mov ecx, 127
 .cnt_ok:
-    ; 进度：打印本次 LBA（[0x508] 低 32 位）与扇区数
-    mov si, msg_rd
-    call puts
-    mov eax, [0x508]
-    call puthex
-    mov si, msg_rd2
-    call puts
-    mov eax, ecx
-    call putdec
-    mov si, msg_nl
-    call puts
     mov [0x502], cx             ; DAP 扇区数
     call edd_read
     jc .read_fail
     add [0x508], ecx            ; DAP LBA += 本次扇区数（64 位）
     adc dword [0x50C], 0
-    ; 拷贝 ecx*512 字节：bounce 0x10000 → edi（flat real mode 32 位寻址）
-    mov eax, ecx
-    shl ecx, 9
+    sub ebx, ecx                ; 剩余扇区 -= 本块（先减，ecx 随后改写）
+    ; Fix: bounce 0x10000 -> edi 的拷贝移入保护模式（pm_copy）：
+    ; 实模式段上限 64 KiB，32 位偏移必触发段界限异常。
     mov esi, 0x10000
-    a32 rep movsb
-    sub ebx, eax
+    shl ecx, 7                  ; 扇区数 -> dword 数（*128）
+    call pm_copy                ; 返回时 edi 已前进 bytes 字节
     jmp .read_loop
 
 .read_fail:
@@ -471,6 +475,46 @@ edd_read:
     stc
     ret
 
+; ===== pm_copy：实模式 -> PM 拷贝 -> 实模式 =====
+; 输入：esi = 源（bounce 0x10000），edi = 目标物理地址，
+;       ecx = dword 数（扇区数*128）。返回时 edi 已前进 ecx*4 字节。
+; 只允许破坏 eax/ecx/edx/esi/edi 与标志位；ebx（读盘循环计数）保留。
+; Fix: 实模式段上限 64 KiB，edi>0xFFFF 的 32 位寻址必然 #GP ->
+; double fault -> triple fault；拷贝必须在保护模式下进行。
+pm_copy:
+    mov eax, cr0
+    or eax, 1
+    mov cr0, eax
+    jmp 0x08:pm_copy_go       ; 远跳进入 32 位代码段
+
+BITS 32
+pm_copy_go:
+    mov eax, 0x10
+    mov ds, eax
+    mov es, eax
+    cld
+    rep movsd                  ; ds:esi -> es:edi，拷贝 ecx 个 dword
+    ; 标准 PM->RM 切换：先 far jump 到 16 位代码段（仍在 PM），
+    ; 再清 PE，最后 far jump 回实模式标签重载 CS。
+    jmp 0x18:pm_copy_back
+
+BITS 16
+pm_copy_back:                 ; 在 PM 中以 16 位代码段执行
+    mov eax, cr0
+    and eax, 0xFFFFFFFE
+    mov cr0, eax               ; PE=0：回到实模式
+    jmp 0x0000:pm_copy_ret     ; far jump：CS=0 -> base 0，IP=标签
+
+pm_copy_ret:
+    ; Fix: PM 中 ds/es 被加载为 0x10 平坦描述符；回到实模式后若不
+    ; 重载，这些选择子的隐藏缓存仍是 4 GiB 平坦模型——而 edd_read
+    ; 的 push/pop 会以实模式语义（base=sel*16=0x100）重建缓存，
+    ; 导致 DS:0x508 等访问落到 0x608 错误物理地址。显式清零。
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
+    ret
+
 fail:
     mov si, msg_fail
     call puts
@@ -507,6 +551,9 @@ gdt_code:
 gdt_data:
     dw 0xFFFF, 0x0000
     db 0x00, 0x92, 0xCF, 0x00
+gdt_code16:
+    dw 0xFFFF, 0x0000
+    db 0x00, 0x9A, 0x8F, 0x00   ; 16 位代码段（D/B=0），供 PM->RM 切换
 gdt_end:
 gdt_desc:
     dw gdt_end - gdt_start - 1
@@ -526,8 +573,6 @@ msg_edd_bad: db "FAILED", 13, 10, 0
 msg_ksize:   db "[s2] kernel bytes: ", 0
 msg_ksize2:  db " -> sectors: ", 0
 msg_ksize3:  db " (phys 0x100000)", 13, 10, 0
-msg_rd:      db "  LBA=", 0
-msg_rd2:     db " count=", 0
 msg_rd_bad:  db "[s2] int13 AH=42h failed at LBA=", 0
 msg_k0:      db "[s2] kernel_size=0 (boot.img not patched?)", 13, 10, 0
 msg_kbig:    db "[s2] kernel_size exceeds raw region (~7 MiB)", 13, 10, 0
