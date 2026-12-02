@@ -1,16 +1,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
-
-// 无法使用true, false, 我的mini-libc没有定义bool类型
+#include <stdbool.h>
 
 int main() {
     static char line[64]; /* .bss: stack pages are demand-mapped and
                            * fail IO_READ's mapped-page buffer check */
-    while (1) { // 初始化游戏循环
+    while (true) { // 初始化游戏循环
         srand(time(NULL)); // 设置种子为当前时间
         int number = rand() % 100 + 1; // 生成随机数（1-100）
-        while (1) {
+        while (true) { // 猜数字循环
             printf("Guess the number (1-100): ");
             if (getline(line, sizeof(line)) < 0) {
                 printf("Invalid input. Please enter a number.\n");
