@@ -106,11 +106,15 @@ normalized:
     mov bx, 0x7E00
     int 0x13
     jc .load_fail
+    xor ax, ax
+    mov ds, ax
     mov si, msg_ld2_ok
     call puts
     jmp stage2
 
 .load_fail:
+    xor ax, ax
+    mov ds, ax
     mov si, msg_fail
     call puts
     jmp .hang
@@ -252,19 +256,22 @@ times 512-($ - $$) db 0
 ;   0x10000     : EDD bounce buffer（每次最多 127 扇区 = 65024 字节）
 
 stage2:
-    mov si, msg_s2
-    call puts
-    ; Fix: BIOS int13 (stage2 load) may clobber DS/ES — reset them
-    ; before any DS:SI / ES:DI memory reference in stage2.
     xor ax, ax
     mov ds, ax
     mov es, ax
+    mov si, msg_s2
+    call puts
 
     ; E820：BIOS 中断 15h EAX=0xE820 收集物理内存图
     mov di, 0x9000
     xor ebx, ebx
     xor bp, bp
 .e820:
+    ; BIOS may change segment registers. Restore ES before each E820
+    ; buffer write, then restore both again before using stage2 strings.
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
     mov eax, 0xE820
     mov edx, 0x534D4150
     mov ecx, 24
@@ -280,17 +287,15 @@ stage2:
     jz .e820_done
     jmp .e820
 .e820_done:
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
     mov si, msg_e820
     call puts
     movzx eax, bp
     call putdec
     mov si, msg_nl
     call puts
-    ; Fix: int 0x15 E820 may clobber DS/ES; the conversion loop below
-    ; dereferences DS:SI/ES:DI heavily, so reset both explicitly.
-    xor ax, ax
-    mov ds, ax
-    mov es, ax
 
     ; E820 → Multiboot mmap 格式到 0x9800
     mov si, 0x9000
@@ -336,12 +341,18 @@ stage2:
     mov dl, [0x510]
     int 0x13
     jc edd_fail
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
     cmp bx, 0xAA55
     jne edd_fail
     mov si, msg_edd_ok
     call puts
     jmp edd_ok
 edd_fail:
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
     mov si, msg_edd_bad
     call puts
     jmp fail

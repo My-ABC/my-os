@@ -88,6 +88,11 @@ with `qemu-system-i386 -drive file=build/boot.img,format=raw,if=ide`:
 - LBA 2048+: kernel raw binary (`objcopy -O binary`), loaded to
   `0x100000`.
 
+BIOS int13/int15 calls may change `DS/ES`; the bootloader explicitly
+restores them to zero after BIOS calls and before accessing stage-2 buffers
+or serial strings, and resets the `ES:DI` buffer segment before each E820
+call.
+
 int13 EDD's DAP uses a 16:16 `seg:off` buffer, capping linear addresses
 at ~`0x10FFEF`, so the kernel cannot be read directly to `0x100000`.
 Stage-2 reads ≤127-sector chunks into a bounce buffer at `0x10000` and
