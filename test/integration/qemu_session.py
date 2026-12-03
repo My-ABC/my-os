@@ -85,6 +85,9 @@ class QemuSession:
         command = [
             qemu_path,
             "-machine", "pc,accel=tcg",
+            # qemu64 lacks the NX feature bit; +nx lets the kernel
+            # enable EFER.NXE and PAE_NX for user pages (R11-P1-4).
+            "-cpu", "qemu64,+nx",
             "-rtc", "base=utc",
             "-m", self.memory,
             "-kernel", str(Path(self.kernel).resolve()),

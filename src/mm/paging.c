@@ -16,6 +16,7 @@ static struct page_table pae_high_pt[8] __attribute__((aligned(PAGE_SIZE)));
 static struct page_table pae_kmap_pt __attribute__((aligned(PAGE_SIZE)));
 static uint32_t current_page_dir_phys;
 static uint32_t kmap_saved_eflags;
+static int user_nx_armed;
 
 static uint64_t paging_entry_physical(uint64_t entry) {
     return entry & PAE_ADDRESS_MASK;
@@ -396,11 +397,16 @@ int paging_mm_map(struct user_mm *mm, uint32_t virtual_addr,
         PAE_PRESENT |
         ((flags & PAGE_WRITABLE) ? PAE_WRITABLE : 0U) |
         ((flags & PAGE_USER) ? PAE_USER : 0U) |
-        ((flags & PAGE_BORROWED) ? (1ULL << 9) : 0U);
+        ((flags & PAGE_BORROWED) ? (1ULL << 9) : 0U) |
+        ((user_nx_armed && (flags & PAGE_NX) != 0U) ? PAE_NX : 0U);
     paging_unmap_physical();
     paging_flush_tlb(virtual_addr);
     paging_restore_interrupts(eflags);
     return 1;
+}
+
+void paging_user_nx_enable(void) {
+    user_nx_armed = 1;
 }
 
 uint64_t paging_mm_get_phys(struct user_mm *mm, uint32_t virtual_addr) {

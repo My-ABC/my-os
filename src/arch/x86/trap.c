@@ -25,8 +25,17 @@ static int isr14_demand_map(uint32_t fault_addr) {
         pmm_free_page(physical_page);
         return 0;
     }
+    /* A not-present fault on an already-mapped PTE means a reserved-bit
+     * or permission violation the map call cannot fix; refuse instead
+     * of livelocking on "Refusing to overwrite existing user PTE". */
+    if (paging_mm_get_phys(mm, page) != 0U) {
+        pmm_free_page(physical_page);
+        return 0;
+    }
+    /* Demand-mapped pages are stack/heap growth only — never code —
+     * so they are always NX. */
     paging_mm_map(mm, page, physical_page,
-                  PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER);
+                  PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER | PAGE_NX);
     if (paging_mm_get_phys(mm, page) == 0U) {
         pmm_free_page(physical_page);
         return 0;

@@ -215,7 +215,7 @@ static int ring3_schedule_internal(void (*func)(void),
         return -1;
     }
     paging_mm_map(mm, stack_top - PAGE_SIZE, physical,
-                  PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER);
+                  PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER | PAGE_NX);
     if (paging_mm_get_phys(mm, stack_top - PAGE_SIZE) == 0U) {
         pmm_free_page(physical);
         if (mm != 0) paging_mm_release(mm);
@@ -652,7 +652,7 @@ static int sig_ensure_user_page(struct user_mm *mm, uint32_t addr) {
     memset((void *)zero, 0, PAGE_SIZE);
     paging_unmap_physical();
     paging_mm_map(mm, page, physical,
-                  PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER);
+                  PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER | PAGE_NX);
     if (paging_mm_get_phys(mm, page) == 0U) {
         pmm_free_page(physical);
         return 0;

@@ -32,11 +32,13 @@
 
 已释放页、未分配间隙和跨进程地址混淆都可被写成有效映射，掩盖 UAF/野指针并可能提前触发内存耗尽。修复：在每进程元数据中记录已提交堆页，只允许 live heap node 的已分配页范围 demand-map。
 
-#### R11-P1-4 用户态页表未启用 NX/XD，栈和堆可执行
+#### R11-P1-4 用户态页表未启用 NX/XD，栈和堆可执行 ✅已修
 
 `src/mm/paging.c:359-397` 创建 PTE 时没有 NX 位；`src/os/ring3.c:217-218` 和 `src/os/syscall.c:285-286` 未为栈/堆设置独立执行权限。
 
 修复：在 PAE 页表项中实现 NX，只有 ELF 可执行 PT_LOAD 获得可执行权限，栈、堆和数据页统一设为 NX。
+
+**复核修复（feature/r11-nx-protection）**：新增 `src/arch/x86/cpu.c` 探测 CPUID.80000001H:EDX[20] 并置位 EFER.NXE（MSR 0xC0000080 bit 11）；`paging.h` 新增 `PAGE_NX`（0x400），`paging_mm_map` 在 `paging_user_nx_enable()` 已 arm 后才向 PTE 写 PAE_NX（bit 63）——NXE 未启用时该位是 reserved，直接写会触发 reserved-bit fault（实测栈页首次访问即死循环）。`elf.c` 按页判定：默认 NX，被 PF_X 的 PT_LOAD 覆盖则清 NX（exec+data 共享页按可执行处理）；用户栈首末页、按需扩展（trap.c demand-map）、堆分配/恢复（syscall.c）、信号帧页（ring3.c sig_ensure_user_page）全部 PAGE_NX；`user_entry` 借用代码页与 sigreturn trampoline 保持可执行。`isr14_demand_map` 增加"PTE 已存在则拒绝"守卫，消除 reserved-bit fault 下的活锁。QEMU 默认 qemu64 不报 NX，`qemu_session.py` 与 Makefile 各 run 目标统一 `-cpu qemu64,+nx`（`QEMU_CPU` 可覆盖）。验证：`nxdemo.elf` 栈溢出现打印 NXDEMO-ARMED 后触发 User protection violation 被杀死，[HACKED] 不再出现（check_nx_stack_exec 已反转断言）。遗留：内核自身页仍全部可执行（无 supervisor NX），PAE_NX 仅作用于 user_mm PTE。
 
 ### P2 新增
 

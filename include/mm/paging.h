@@ -58,12 +58,18 @@ struct page_table {
 #define PAGE_USER       0x04    // 用户态可访问
 #define PAGE_GLOBAL     0x100   // 全局页
 #define PAGE_BORROWED   0x200   // 内核借出的页：mm_release 不回收物理页
+#define PAGE_NX         0x400   // 用户页不可执行（映射为 PAE_NX）
 
 // 对齐到页边界
 #define PAGE_ALIGN(addr) (((addr) + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1))
 
 // 初始化分页
 void paging_init(void);
+
+/* Arm user-page NX enforcement: paging_mm_map only emits PAE_NX once
+ * this has been called (i.e. after cpu_enable_nxe() succeeded). Without
+ * EFER.NXE the PTE bit 63 is reserved and would fault every access. */
+void paging_user_nx_enable(void);
 
 // 启用分页（汇编接口）
 extern void paging_enable(uint32_t page_dir_addr);
