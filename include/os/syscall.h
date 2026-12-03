@@ -79,6 +79,9 @@
 
 // 用户堆虚拟地址范围已移至 include/mm/paging.h（地址空间布局常量）
 uint32_t sys_user_heap_contains(uint32_t addr);
+/* 1 when addr is inside a live heap node's VA range in the current
+ * process mm — the demand-map permission check (R11-P1-3). */
+uint32_t sys_user_heap_allocated(uint32_t addr);
 
 uint32_t sys_call(uint32_t klass, uint32_t op,
                   uint32_t arg1, uint32_t arg2, uint32_t arg3);

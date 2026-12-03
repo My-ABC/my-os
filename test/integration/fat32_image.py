@@ -228,6 +228,23 @@ class _Fat32Image:
         self.path.write_bytes(self.image)
 
 
+def grow_root_dir(image_path, extra_clusters):
+    """Chain `extra_clusters` fresh clusters onto the root directory.
+    mkfs.fat gives an empty FAT32 volume a single 512-byte root
+    cluster (16 slots); the test image needs room for ~15 ELFs plus
+    the boot/home directories create_shell3_test_disk adds later."""
+    fs = _Fat32Image(image_path)
+    last = fs.root_cluster
+    while True:
+        nxt = fs.fat_value(last)
+        if nxt < 2 or nxt >= fs.END_CLUSTER:
+            break
+        last = nxt
+    new_clusters = fs.alloc_clusters(extra_clusters)
+    fs.set_fat_value(last, new_clusters[0])
+    fs.save()
+
+
 def add_root_file(image_path, filename, contents):
     fs = _Fat32Image(image_path)
     fs.put_file(fs.root_cluster, filename, contents)
@@ -363,6 +380,7 @@ def create_test_disk(directory):
         stderr=subprocess.DEVNULL,
         check=True,
     )
+    grow_root_dir(disk_path, 4)
 
     nasm = shutil.which("nasm")
     if nasm is None:
@@ -415,7 +433,8 @@ def create_test_disk(directory):
     add_root_file(disk_path, "tramp.elf", tramp_demo_path.read_bytes())
 
     for mode, filename in ((0, "stack.elf"), (1, "faultu.elf"),
-                           (2, "faultp.elf"), (3, "oom.elf")):
+                           (2, "faultp.elf"), (3, "oom.elf"),
+                           (4, "heapu.elf")):
         fault_path = Path(directory) / filename
         subprocess.run(
             [nasm, "-f", "bin", f"-DFAULT_MODE={mode}",

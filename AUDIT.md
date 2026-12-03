@@ -28,11 +28,13 @@
 
 **复核修复**：`struct user_mm` 新增 `fs_cwd[128]` 与 `fs_fds[USER_FS_MAX_FDS=8]`（`struct user_fs_fd`，仅存解析后绝对路径+偏移，无内核句柄），`paging_mm_create` 初始化为 `/`+空表。`syscall.c` 删除全局 `sysfs_fds[]`，`sysfs_fopen/fread/fwrite/fd_index/resolve_path` 全部改用 `ring3_current_mm()` 的私有表；`FS_GETCWD`/`FS_CHDIR` 直接读写 `mm->fs_cwd`（CHDIR 先解析+验证目录再写回归一化绝对路径）。`fat32.c` 的 `fat32_resolve_path_impl` 增加显式 cwd 参数，新增 `fat32_resolve_path_in`；`g_cwd` 保留给内核 shell（ring0 单线程上下文）。`release_process_resources` 在 `paging_mm_release` 前调用 `sysfs_close_all(mm)` 清空 fd 表；cwd 内联于 mm 随释放回收。`PROC_EXEC` 的路径解析改用调用者 mm 的 cwd。验证：`make test` 53/53、`make test-qemu` ALL PASS（fsdemo.elf 的 open/write/stat/read/cwd/exit 全链路覆盖）。遗留：新进程 cwd 恒为 `/`（PROC_EXEC/elf_run 不继承父进程 cwd）；fd 无 fork 继承语义。
 
-#### R11-P1-3 堆和缺页语义允许任意合法堆 VA 被 demand-map 为可写页（强化既有 P2-3）
+#### R11-P1-3 堆和缺页语义允许任意合法堆 VA 被 demand-map 为可写页（强化既有 P2-3）✅已修
 
 `src/arch/x86/trap.c:18-31,64-65` 对整个 `[USER_HEAP_START, USER_HEAP_END)` 使用地址范围判断；只要地址落在堆范围且当前进程存在，缺页即建立可写页，没有分配块位图或页面所有权校验。
 
 已释放页、未分配间隙和跨进程地址混淆都可被写成有效映射，掩盖 UAF/野指针并可能提前触发内存耗尽。修复：在每进程元数据中记录已提交堆页，只允许 live heap node 的已分配页范围 demand-map。
+
+**复核修复（dev）**：`syscall.c` 新增 `user_heap_node_contains(mm, addr)`——遍历 `mm->heap_list`，要求 `node->free == 0` 且 `addr` 落在 `[start_addr, start_addr + pages*PAGE_SIZE)` 内——并导出 `sys_user_heap_allocated()`；`trap.c` 的 `isr14_handler` 许可判定由 `sys_user_heap_contains`（纯范围）改为 `ring3_user_range_permitted() || sys_user_heap_allocated()`：野指针/已释放堆 VA 现在走 "Illegal user page fault" 杀进程，不再获得新页。验证：`fault_demo.asm` 新增 FAULT_MODE=4 → `heapu.elf` 写 `[0x30000000]`（堆范围内但从未分配）被杀；oom.elf 改为排空 PMM 后向下增长栈制造 OOM（不再触碰未分配堆 VA），"Out of memory for user page" 路径保留。`make test` 53/53、`make test-qemu` ALL PASS。附带修复：新增 heapu.elf 使根目录 16 槽写满，`fat32_image.py` 新增 `grow_root_dir()` 给根目录链扩 4 个簇（mkfs.fat 默认只给 1 簇）。
 
 #### R11-P1-4 用户态页表未启用 NX/XD，栈和堆可执行 ✅已修
 
