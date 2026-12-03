@@ -23,6 +23,7 @@ from page_fault_scenarios import (
     check_sleep_vt_switch,
     check_iowait_vt_switch,
     check_kernel_fault_panic,
+    check_nx_stack_exec,
     check_page_faults,
     check_user_oom,
 )
@@ -88,6 +89,7 @@ def run_main_session(qemu, kernel, disk, timeout):
             check_signal_handler_delivery,
             check_signal_forged_useresp,
             check_elf_trampoline_reject,
+            check_nx_stack_exec,
             check_heap_isolation,
         ],
         qemu, kernel, disk, timeout,
