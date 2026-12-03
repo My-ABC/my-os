@@ -18,6 +18,8 @@
 
 损坏或恶意磁盘中的循环目录链可让 `ls`、递归复制或 `rmdir` 无限循环，并使整个内核失去 IRQ0/键盘响应。修复：所有簇链遍历统一检查簇范围、每簇只访问一次，并以卷簇上限作为硬预算。
 
+**✅ 已修（`fix/r11-fat32-chain-bound`）**：`find_entry_in_cluster_chain`、`fat32_list_directory_impl` 补上 `fat32_cluster_limit()` 迭代上限，超限返回 -1（视为文件系统损坏）；`find_entry_by_name` 的既有上界对齐为同样的“损坏→错误”语义。其余遍历（`find_free_directory_slots`、`directory_chain_contains`、`is_empty`、`delete_contents`、`free_cluster_chain`）此前已带簇数上界。注：上界按簇数而非“每簇只访问一次”，理论上可重复访问同一簇至多 limit 次——已杜绝死循环，但未做 visited 集合去重。
+
 #### R11-P1-2 Ring 3 的全局 fd 表和全局 cwd 不是进程私有状态
 
 `src/os/syscall.c:159` 的 `sysfs_fds[]` 和文件系统全局 cwd 未绑定 PID/`user_mm`；进程退出或被 `SIGKILL` 不关闭 fd，另一个进程可复用已占用的 fd 号、继承路径偏移或受到前台进程切换后的 cwd 影响。
@@ -44,6 +46,8 @@
 
 修复：规范化并拒绝完全相同的源/目标；同一文件的 `.`/`..`、重复斜杠形式也应在归一化后比较。
 
+**✅ 已修（`fix/r11-cp-same-file`）**：`copy_file` 在 `fs_unlink(dst)` 前用 `path_absolute()` 归一化比较 src/dst， 相同则打印 "src and dst are the same file" 并返回 -1；覆盖 `cp`、`cp -r` 文件分支与 `mv` 的复制半段。注意：仅按路径判等，FAT32 无硬链接，不存在“不同路径同一 inode”的绕过。
+
 #### R11-P2-2 Ring 3 recursive copy 的路径 containment 可被等价路径绕过
 
 `src/shell/shell_ring3.c:151-155,958-963` 的 `path_within()` 只做字符串前缀检查，没有先归一化 `./dir/sub` 等等价路径。
@@ -61,6 +65,8 @@
 `src/drivers/ata.c:96-108,121-130` 接受超出 28 位寻址范围的 LBA，请求中的高位在寄存器编码中被丢弃或遮蔽，可能将写操作别名到低地址扇区。
 
 修复：发命令前校验完整扇区范围满足 `lba <= 0x0FFFFFFF`，否则返回明确错误。
+
+**✅ 已修（`fix/r11-ata-lba28`）**：`ata_read_sectors`/`ata_write_sectors` 在触碰寄存器前统一校验 `lba < 2^28` 且 `lba+count <= 2^28`（减法形式防回绕），越界返回 -1；原 `g_sector_count` 容量检查保留作第二道闸。
 
 #### R11-P2-5 ELF 重叠段可能把只读页面提升为可写
 
