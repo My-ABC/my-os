@@ -279,3 +279,23 @@ def check_kernel_fault_panic(session):
         rb"Illegal kernel page fault", start=panic_start, timeout=10,
     )
     session.pass_check("kernel-mode page fault panics with a register dump")
+
+
+def check_nx_stack_exec(session):
+    # nxdemo.elf (R11-P1-4 demo): user stacks currently have no NX
+    # protection, so a stack smash can jump into a shellcode sled.
+    # The demo overwrites its own return address with the buffer
+    # address; "[HACKED]" on COM3 proves code executed off the stack.
+    # When NX is implemented for user pages this check must be
+    # inverted: the process should die on the return instead.
+    nx_start = len(session.serial_data)
+    session.send_line("run nxdemo.elf")
+    session.wait_for_regex(rb"NXDEMO-ARMED", start=nx_start, timeout=8)
+    session.wait_for_regex(rb"\[HACKED\] Stack Executed!",
+                           start=nx_start, timeout=8)
+    session.pass_check("NX missing: stack shellcode executed (R11-P1-4)")
+
+    # The shellcode exits via PROC_EXIT; confirm the shell is back.
+    session.send_line("echo nx-suite-ok")
+    session.wait_for("nx-suite-ok", timeout=8)
+    session.pass_check("shell survives the stack-exec demo")
