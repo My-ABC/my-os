@@ -575,6 +575,17 @@ static int resolve_destination(const char *src, const char *dst,
 }
 
 static int copy_file(const char *src, const char *dst) {
+    /* `cp file file` (or any spelling of the same path: `./x`, `a/../x`,
+     * doubled slashes) must not reach fs_unlink(dst) — unlinking the
+     * destination first deletes the very file we are about to read.
+     * Compare normalized absolute paths before touching either file. */
+    char src_abs[PATH_MAX], dst_abs[PATH_MAX];
+    if (path_absolute(src, src_abs, sizeof(src_abs)) == 0 &&
+        path_absolute(dst, dst_abs, sizeof(dst_abs)) == 0 &&
+        strcmp(src_abs, dst_abs) == 0) {
+        printf("src and dst are the same file\n");
+        return -1;
+    }
     int s = fs_open(src, FS_O_RDONLY);
     if (s < 0) return -1;
     fs_unlink(dst);   /* overwrite: fresh file, ignore ENOENT */
