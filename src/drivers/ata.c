@@ -94,7 +94,13 @@ int ata_init(void) {
 }
 
 int ata_read_sectors(uint32_t lba, uint32_t count, void *buffer) {
+    /* LBA28 only encodes 28 bits: ata_lba28_setup masks (lba>>24)&0xF
+     * into the device/head register, so lba >= 2^28 would silently
+     * alias onto a low sector — including writes. Bound the whole
+     * range before touching hardware. (Subtraction form avoids
+     * lba+count wraparound.) */
     if (buffer == 0 || count == 0U || count > 255U ||
+        lba >= 0x10000000U || count > 0x10000000U - lba ||
         g_sector_count != 0U && lba + count < lba) {
         return -1;
     }
@@ -119,7 +125,11 @@ int ata_read_sectors(uint32_t lba, uint32_t count, void *buffer) {
 }
 
 int ata_write_sectors(uint32_t lba, uint32_t count, const void *buffer) {
+    /* Same LBA28 ceiling as ata_read_sectors: an out-of-range write
+     * would be silently redirected to a low sector by the masked
+     * device/head register. */
     if (buffer == 0 || count == 0U || count > 255U ||
+        lba >= 0x10000000U || count > 0x10000000U - lba ||
         g_sector_count != 0U &&
         (lba >= g_sector_count || count > g_sector_count - lba)) {
         return -1;
