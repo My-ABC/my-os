@@ -44,6 +44,14 @@ Each Ring 3 process owns a private address space through `struct user_mm`
 - `paging_mm_map` refuses to overwrite an already-present PTE — remap
   requires `paging_mm_unmap` first, so a stray double-map cannot leak
   the old physical page or silently change permissions.
+- NX is enforced for user pages when the CPU supports it: `cpu.c`
+  probes CPUID.80000001H:EDX[20] and sets EFER.NXE, after which
+  `paging_mm_map` emits PAE_NX (PTE bit 63) for pages flagged
+  `PAGE_NX`. ELF data pages, the user stack (including demand-mapped
+  growth), the user heap, and signal frames are NX; pages covered by
+  an executable `PT_LOAD` (PF_X), the `user_entry` code page, and the
+  sigreturn trampoline stay executable. On CPUs without NX the PTE
+  bit is never emitted (it would be a reserved-bit fault).
 
 ## Verification
 

@@ -68,18 +68,25 @@ int elf32_load(const void *image, uint32_t image_size,
 
     for (uint32_t address = image_start; address < image_end; address += PAGE_SIZE) {
         uint64_t physical;
-        uint32_t flags = PAGE_PRESENT | PAGE_USER;
+        /* User pages are NX by default; a page covered by an executable
+         * PT_LOAD (PF_X) stays executable. A page shared by exec and
+         * non-exec segments resolves to executable (NX cleared). */
+        uint32_t flags = PAGE_PRESENT | PAGE_USER | PAGE_NX;
         if (paging_mm_get_phys(mm, address) != 0U) return -6;
         for (index = 0U; index < header->phnum; ++index) {
             const struct elf32_program_header *program =
                 (const struct elf32_program_header *)((const uint8_t *)image +
                                                       header->phoff + index * header->phentsize);
+            if (program->type != ELF32_PT_LOAD) continue;
             uint32_t segment_start = program->vaddr & ~(PAGE_SIZE - 1U);
             uint32_t segment_end = PAGE_ALIGN(program->vaddr + program->memsz);
-            if (program->type == ELF32_PT_LOAD && (program->flags & ELF32_PF_W) != 0U &&
-                address < segment_end && address + PAGE_SIZE > segment_start) {
-                flags |= PAGE_WRITABLE;
-                break;
+            if (address < segment_end && address + PAGE_SIZE > segment_start) {
+                if ((program->flags & ELF32_PF_W) != 0U) {
+                    flags |= PAGE_WRITABLE;
+                }
+                if ((program->flags & ELF32_PF_X) != 0U) {
+                    flags &= ~PAGE_NX;
+                }
             }
         }
         physical = pmm_alloc_page();

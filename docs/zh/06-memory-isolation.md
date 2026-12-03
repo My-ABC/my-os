@@ -36,6 +36,13 @@
   PDPT[1..2] 区间保持内核专用。
 - `paging_mm_map` 拒绝覆盖已存在的 PTE——重映射必须先
   `paging_mm_unmap`，避免误映射泄漏旧物理页或悄悄改权限。
+- CPU 支持时对用户页强制 NX：`cpu.c` 探测
+  CPUID.80000001H:EDX[20] 并置位 EFER.NXE，此后 `paging_mm_map`
+  为带 `PAGE_NX` 标志的页写入 PAE_NX（PTE 第 63 位）。ELF 数据页、
+  用户栈（含按需扩展页）、用户堆和信号帧均为 NX；被可执行
+  `PT_LOAD`（PF_X）覆盖的页、`user_entry` 代码页和 sigreturn
+  trampoline 保持可执行。CPU 不支持 NX 时永不写该位（否则会触发
+  reserved-bit fault）。
 
 ## 验证
 

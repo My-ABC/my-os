@@ -178,7 +178,8 @@ static uint32_t user_restore_pages(struct user_mm *mm,
                 return 0;
             }
             if (!paging_mm_map(mm, virtual_addr, physical,
-                               PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER)) {
+                               PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER |
+                               PAGE_NX)) {
                 pmm_free_page(physical);
                 user_unmap_tail(mm, node);
                 return 0;
@@ -283,7 +284,8 @@ static void *user_alloc(struct user_mm *mm, uint32_t size) {
             return 0;
         }
         if (!paging_mm_map(mm, address + page * PAGE_SIZE, physical,
-                           PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER)) {
+                           PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER |
+                           PAGE_NX)) {
             pmm_free_page(physical);
             user_release_mapped_pages(mm, address, page);
             kfree(node);

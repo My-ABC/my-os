@@ -22,6 +22,7 @@
 #include "elf.h"
 #include "fat32.h"
 #include "vt.h"
+#include "cpu.h"
 
 #ifdef PMM_QEMU_HIGHMEM_TEST
 static void highmem_qemu_test(void) {
@@ -158,6 +159,14 @@ void kmain(uint32_t multiboot_info) {
     // 初始化分页（在GDT之后，VGA之前）
     paging_init();
     tss_update_cr3(paging_get_page_directory());
+
+    // Enable NX (PAE_NX) for user pages: requires PAE paging (done
+    // above) and sets EFER.NXE when CPUID reports support. Only arm
+    // the PTE NX bits when NXE is actually active — with NXE clear,
+    // PTE bit 63 is reserved and would fault on every access.
+    if (cpu_enable_nxe()) {
+        paging_user_nx_enable();
+    }
 
 #ifdef PMM_QEMU_HIGHMEM_TEST
     highmem_qemu_test();

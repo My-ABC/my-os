@@ -62,6 +62,9 @@ OBJS = $(ASM_OBJS) $(C_OBJS)
 ISO = myos.iso
 KERNEL = myos.bin
 QEMU ?= qemu-system-i386
+# qemu64 lacks the NX feature bit; +nx lets the kernel enable
+# EFER.NXE and PAE_NX for user pages (R11-P1-4).
+QEMU_CPU ?= qemu64,+nx
 DISK ?= disk.img
 DISK_SIZE ?= 64M
 NASM ?= nasm
@@ -184,19 +187,19 @@ $(BUILD_DIR)/paging_asm.o: boot/paging.asm
 # 运行：通过 GRUB ISO 启动并挂载 FAT32 磁盘（内含 shell3.elf，
 # 开机由内核监督器自动启动并在退出后重启）
 run: iso disk
-	qemu-system-i386 -rtc base=utc -boot order=d -cdrom $(ISO) \
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -boot order=d -cdrom $(ISO) \
 		-drive file="$(DISK)",format=raw,if=ide -serial stdio
 
 # 直接 -kernel 启动，不经过 GRUB，仅用于启动链调试
 run-kernel: build
-	qemu-system-i386 -rtc base=utc -kernel $(KERNEL) -serial stdio
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -kernel $(KERNEL) -serial stdio
 
 # 无图形界面运行, 串口输出到终端
 run-nographic: build
-	qemu-system-i386 -rtc base=utc -kernel $(KERNEL) -nographic -serial stdio
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -kernel $(KERNEL) -nographic -serial stdio
 
 run-serial: build
-	qemu-system-i386 -rtc base=utc -kernel $(KERNEL) -serial stdio
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -kernel $(KERNEL) -serial stdio
 
 # FAT32 磁盘镜像布局：
 #   /boot/kernel      内核 raw 镜像（仅存档；引导走 GRUB ISO/-kernel）
@@ -219,15 +222,15 @@ disk: shell3 examples $(KERNEL_RAW)
 	@echo "FAT32 disk image ready: $(DISK) (/boot + /home layout)"
 
 run-disk: build disk
-	qemu-system-i386 -rtc base=utc -kernel $(KERNEL) -drive file=$(DISK),format=raw,if=ide -serial stdio
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -kernel $(KERNEL) -drive file=$(DISK),format=raw,if=ide -serial stdio
 
 # 使用 q35 机型运行（更好的 ACPI 支持）
 run-q35: build
-	qemu-system-i386 -rtc base=utc -machine q35 -kernel $(KERNEL) -serial stdio
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -machine q35 -kernel $(KERNEL) -serial stdio
 
 # 使用 q35 机型运行，串口输出到终端
 run-q35-nographic: build
-	qemu-system-i386 -rtc base=utc -machine q35 -kernel $(KERNEL) -nographic
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -machine q35 -kernel $(KERNEL) -nographic
 
 iso: build
 	@mkdir -p iso/boot/grub
@@ -249,13 +252,13 @@ debug: build
 	@echo "=== In another terminal: $(GDB) myos.bin ==="
 	@echo "=== (gdb) target remote localhost:1234 ==="
 	@echo "=== (gdb) b kmain  # set breakpoint ==="
-	qemu-system-i386 -rtc base=utc -kernel $(KERNEL) -serial stdio -S -s -no-reboot -no-shutdown
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -kernel $(KERNEL) -serial stdio -S -s -no-reboot -no-shutdown
 
 gdb:
 	$(GDB) -ex "target remote localhost:1234" $(KERNEL)
 
 run-iso: iso
-	qemu-system-i386 -rtc base=utc -machine q35 -cdrom $(ISO) -serial stdio
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -machine q35 -cdrom $(ISO) -serial stdio
 
 # 硬盘引导路径：nasm 汇编两级 bootloader，objcopy 出内核 flat binary，
 # 组装 boot.img（MBR + kernel_size patch + 16MiB 填充 + 内核 @ LBA2048）。
@@ -315,7 +318,7 @@ f.write(b'\0'*48); f.close()"; \
 superdisk: $(SUPERDISK)
 
 run-superdisk: $(SUPERDISK)
-	qemu-system-i386 -rtc base=utc -drive file=$(SUPERDISK),format=raw,if=ide -serial stdio
+	qemu-system-i386 -cpu $(QEMU_CPU) -rtc base=utc -drive file=$(SUPERDISK),format=raw,if=ide -serial stdio
 
 # 清理
 clean:

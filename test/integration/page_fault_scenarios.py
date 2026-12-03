@@ -282,20 +282,23 @@ def check_kernel_fault_panic(session):
 
 
 def check_nx_stack_exec(session):
-    # nxdemo.elf (R11-P1-4 demo): user stacks currently have no NX
-    # protection, so a stack smash can jump into a shellcode sled.
-    # The demo overwrites its own return address with the buffer
-    # address; "[HACKED]" on COM3 proves code executed off the stack.
-    # When NX is implemented for user pages this check must be
-    # inverted: the process should die on the return instead.
+    # nxdemo.elf (R11-P1-4): the stack smash still overwrites the
+    # return address with the buffer address, but user stack pages are
+    # now mapped NX. The ret triggers an instruction-fetch protection
+    # fault and the kernel kills the process; "[HACKED]" must never
+    # appear. If NX is ever disabled again this check fails loudly.
     nx_start = len(session.serial_data)
     session.send_line("run nxdemo.elf")
-    session.wait_for_regex(rb"NXDEMO-ARMED", start=nx_start, timeout=8)
-    session.wait_for_regex(rb"\[HACKED\] Stack Executed!",
+    session.wait_for_regex(rb"NXDEMO-ARMED", timeout=8)
+    session.wait_for_regex(rb"\[PAGE FAULT\]", start=nx_start, timeout=8)
+    session.wait_for_regex(rb"User protection violation",
                            start=nx_start, timeout=8)
-    session.pass_check("NX missing: stack shellcode executed (R11-P1-4)")
+    if b"[HACKED]" in bytes(session.serial3_data):
+        raise IntegrationFailure(
+            "stack shellcode executed despite NX protection")
+    session.pass_check("NX kills stack shellcode with a page fault")
 
-    # The shellcode exits via PROC_EXIT; confirm the shell is back.
+    # The shellcode never ran; confirm the shell is back.
     session.send_line("echo nx-suite-ok")
     session.wait_for("nx-suite-ok", timeout=8)
-    session.pass_check("shell survives the stack-exec demo")
+    session.pass_check("shell survives the NX-killed demo")
