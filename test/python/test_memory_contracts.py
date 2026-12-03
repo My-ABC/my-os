@@ -86,7 +86,7 @@ class MemoryContractTests(unittest.TestCase):
         self.assertIn("user_release_mapped_pages(mm, address, page)", alloc)
         self.assertIn("if (!paging_mm_map", restore)
         self.assertIn("pmm_free_page(physical)", restore)
-        self.assertIn("user_unmap_tail(mm, node)", restore)
+        self.assertIn("user_unmap_all(mm, node)", restore)
         self.assertIn("paging_mm_unmap(mm, virtual_addr)", rollback)
         self.assertIn("pmm_free_page(physical_addr", rollback)
         self.assertIn("mm->free_list", alloc)

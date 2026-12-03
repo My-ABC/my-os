@@ -58,8 +58,10 @@ def check_page_faults(session):
     session.wait_for_regex(rb"\[PS\] 7 DEAD", start=ps_start, timeout=5)
     session.pass_check("user protection violation terminates the process")
 
-    # heapu.elf writes to a heap-range VA that no allocation node owns;
-    # demand-mapping must refuse it (R11-P1-3) and kill the process.
+    # heapu.elf mallocs a page, frees it, then writes through the stale
+    # pointer. user_free unmaps every page of the block, so the access
+    # must fault and the process must die — no silent UAF (R11-P1-3
+    # follow-up: freed-page-0 isolation).
     heapu_start = len(session.serial_data)
     session.send_line("run heapu.elf")
     session.wait_for_regex(rb"HEAPU-NEXT", start=heapu_start, timeout=8)
@@ -70,7 +72,7 @@ def check_page_faults(session):
     ps_start = len(session.serial_data)
     session.send_line("ps")
     session.wait_for_regex(rb"\[PS\] 8 DEAD", start=ps_start, timeout=5)
-    session.pass_check("unallocated heap VA demand-map refused")
+    session.pass_check("freed heap page-0 access kills the process")
 
     # The shell must still accept commands after the fault kills.
     session.send_line("echo page-fault-suite-ok")
