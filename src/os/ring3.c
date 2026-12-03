@@ -8,6 +8,7 @@
 #include "tss.h"
 #include "string.h"
 #include "serial.h"
+#include "syscall.h"
 
 #define RING3_KERNEL_STACK_SIZE 8192U
 #define USER_DATA_SELECTOR      0x23U
@@ -108,6 +109,14 @@ static void irq_restore(uint32_t flags) {
 }
 
 static void release_process_resources(struct ring3_process *process) {
+    /* Close the process's fd table before the mm goes away: fd entries
+     * live in user_mm and die with it, but clearing them explicitly
+     * keeps the invariant visible and protects any future fd state
+     * that does hold a kernel resource. The cwd string is inline in
+     * the mm and is freed with it. */
+    if (process->mm != 0) {
+        sysfs_close_all(process->mm);
+    }
     /* The mm owns every user page (stack, image, heap, signal pages);
      * releasing it frees them all plus the private page tables. */
     if (process->mm != 0) {
