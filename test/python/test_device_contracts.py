@@ -4,6 +4,13 @@ from contract_support import function_body, source
 
 
 class DeviceContractTests(unittest.TestCase):
+    def test_ata_lba28_requests_are_bounded(self):
+        text = source("src/drivers/ata.c")
+        for function_name in ("ata_read_sectors", "ata_write_sectors"):
+            body = function_body(text, function_name)
+            self.assertIn("0x10000000U", body)
+            self.assertIn("count > 0x10000000U - lba", body)
+
     def test_acpi_checksum_rejects_bad_tables(self):
         body = function_body(source("src/drivers/acpi.c"), "checksum_ok")
         self.assertIn("sum += data[i]", body)

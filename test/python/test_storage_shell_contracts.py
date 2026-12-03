@@ -72,6 +72,28 @@ class StorageAndShellContractTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, text)
 
+    def test_ring3_cp_rejects_normalized_same_path(self):
+        text = source("src/shell/shell_ring3.c")
+        body = function_body(text, "copy_file")
+        self.assertIn("path_absolute(src, src_abs, sizeof(src_abs))", body)
+        self.assertIn("path_absolute(dst, dst_abs, sizeof(dst_abs))", body)
+        self.assertIn("strcmp(src_abs, dst_abs) == 0", body)
+        self.assertIn("fs_unlink(dst)", body)
+
+    def test_fat32_move_rejects_same_directory_entry(self):
+        body = function_body(fat32_source(), "fat32_move_impl")
+        self.assertIn("existing_location.cluster == location.cluster", body)
+        self.assertIn("existing_location.index == location.index", body)
+        self.assertIn("return -1", body)
+
+    def test_fat32_directory_chain_traversal_is_bounded(self):
+        text = fat32_source()
+        for function_name in ("find_entry_in_cluster_chain",
+                              "find_entry_by_name",
+                              "fat32_list_directory_impl"):
+            body = function_body(text, function_name)
+            self.assertIn("fat32_cluster_limit()", body)
+
     def test_run_builds_and_attaches_the_shell_disk_image(self):
         makefile = source("Makefile")
         run_target = makefile.split("\nrun: iso disk\n", 1)[1].split("\n\n", 1)[0]

@@ -46,7 +46,7 @@
 
 修复：规范化并拒绝完全相同的源/目标；同一文件的 `.`/`..`、重复斜杠形式也应在归一化后比较。
 
-**✅ 已修（`fix/r11-cp-same-file`）**：`copy_file` 在 `fs_unlink(dst)` 前用 `path_absolute()` 归一化比较 src/dst， 相同则打印 "src and dst are the same file" 并返回 -1；覆盖 `cp`、`cp -r` 文件分支与 `mv` 的复制半段。注意：仅按路径判等，FAT32 无硬链接，不存在“不同路径同一 inode”的绕过。
+**✅ 已修（`fix/r11-cp-same-file`）**：`copy_file` 在 `fs_unlink(dst)` 前用 `path_absolute()` 归一化比较 src/dst，相同则打印 "src and dst are the same file" 并返回 -1，覆盖 `cp` 和 `cp -r` 的文件复制分支。`mv` 不经过 `copy_file`，而是调用 `fs_rename`/`fat32_move`；`fat32_move_impl` 会比较源和目标目录项位置，若两者相同则返回 -1，故同路径 `mv` 不会改写数据。
 
 #### R11-P2-2 Ring 3 recursive copy 的路径 containment 可被等价路径绕过
 
@@ -97,7 +97,7 @@
 1. `src/drivers/pit.c:10-16` 未校验 `hz==0` 或过高频率，零频率可产生除零/除数零。修复应把 divisor 钳制到 1–65535 并拒绝不支持值。
 2. `src/drivers/pic.c:30-40` 的 `pic_set_mask/pic_clear_mask` 未对 IRQ 范围做整体校验，非法 IRQ 可错误操作另一位或控制器。
 3. `src/drivers/keyboard.c:135-145` 的控制器应答等待、`src/drivers/rtc.c:13-18,49-61` 的 UIP 循环仍可无限等待，建议统一超时。
-4. `src/drivers/ata.c` 的扇区读写需要在内部统一限制 count 与 LBA28 上界，不能只由调用方判断。
+4. ~~`src/drivers/ata.c` 的扇区读写需要在内部统一限制 count 与 LBA28 上界，不能只由调用方判断。~~ ✅ 已由 `fix/r11-ata-lba28` 修复。
 5. `src/shell/shell_ring3.c:922-938` 的 `write` 先 unlink 后写，空内容或 write 失败时可能删除已有文件，需事务化替换。
 
 ## 严重度定义
