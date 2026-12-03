@@ -20,11 +20,13 @@
 
 **✅ 已修（`fix/r11-fat32-chain-bound`）**：`find_entry_in_cluster_chain`、`fat32_list_directory_impl` 补上 `fat32_cluster_limit()` 迭代上限，超限返回 -1（视为文件系统损坏）；`find_entry_by_name` 的既有上界对齐为同样的“损坏→错误”语义。其余遍历（`find_free_directory_slots`、`directory_chain_contains`、`is_empty`、`delete_contents`、`free_cluster_chain`）此前已带簇数上界。注：上界按簇数而非“每簇只访问一次”，理论上可重复访问同一簇至多 limit 次——已杜绝死循环，但未做 visited 集合去重。
 
-#### R11-P1-2 Ring 3 的全局 fd 表和全局 cwd 不是进程私有状态
+#### R11-P1-2 Ring 3 的全局 fd 表和全局 cwd 不是进程私有状态 ✅已修
 
 `src/os/syscall.c:159` 的 `sysfs_fds[]` 和文件系统全局 cwd 未绑定 PID/`user_mm`；进程退出或被 `SIGKILL` 不关闭 fd，另一个进程可复用已占用的 fd 号、继承路径偏移或受到前台进程切换后的 cwd 影响。
 
 修复：将 cwd 和 fd 表纳入进程/`user_mm`，进程退出统一关闭并释放；相对路径解析必须使用调用进程自己的 cwd 快照。
+
+**复核修复**：`struct user_mm` 新增 `fs_cwd[128]` 与 `fs_fds[USER_FS_MAX_FDS=8]`（`struct user_fs_fd`，仅存解析后绝对路径+偏移，无内核句柄），`paging_mm_create` 初始化为 `/`+空表。`syscall.c` 删除全局 `sysfs_fds[]`，`sysfs_fopen/fread/fwrite/fd_index/resolve_path` 全部改用 `ring3_current_mm()` 的私有表；`FS_GETCWD`/`FS_CHDIR` 直接读写 `mm->fs_cwd`（CHDIR 先解析+验证目录再写回归一化绝对路径）。`fat32.c` 的 `fat32_resolve_path_impl` 增加显式 cwd 参数，新增 `fat32_resolve_path_in`；`g_cwd` 保留给内核 shell（ring0 单线程上下文）。`release_process_resources` 在 `paging_mm_release` 前调用 `sysfs_close_all(mm)` 清空 fd 表；cwd 内联于 mm 随释放回收。`PROC_EXEC` 的路径解析改用调用者 mm 的 cwd。验证：`make test` 53/53、`make test-qemu` ALL PASS（fsdemo.elf 的 open/write/stat/read/cwd/exit 全链路覆盖）。遗留：新进程 cwd 恒为 `/`（PROC_EXEC/elf_run 不继承父进程 cwd）；fd 无 fork 继承语义。
 
 #### R11-P1-3 堆和缺页语义允许任意合法堆 VA 被 demand-map 为可写页（强化既有 P2-3）
 

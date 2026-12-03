@@ -33,6 +33,8 @@ int fat32_remove_directory_recursive(const char *path);
 int fat32_get_cwd(char *buf, uint32_t size);
 int fat32_set_cwd(const char *path);
 int fat32_resolve_path(const char *input, char *output, uint32_t size);
+int fat32_resolve_path_in(const char *input, char *output, uint32_t size,
+                          const char *cwd);
 /* Returns 0 and fills size/is_dir on success, -1 when missing or on error. */
 int fat32_stat(const char *path, uint32_t *size, int *is_dir);
 

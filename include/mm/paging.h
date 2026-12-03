@@ -126,6 +126,21 @@ struct user_heap_node {
     struct user_heap_node *free_next;
 };
 
+/* Per-process filesystem state. Fd entries hold only a resolved
+ * absolute path plus a byte offset — there is no kernel file handle —
+ * so "closing" an fd is just clearing the slot. The cwd is an
+ * absolute normalized path; relative-path resolution must use the
+ * calling process's own copy, never a global. */
+#define USER_FS_MAX_FDS   8U
+#define USER_FS_PATH_MAX  128U
+
+struct user_fs_fd {
+    uint8_t used;
+    uint8_t mode;
+    uint32_t offset;
+    char path[USER_FS_PATH_MAX];
+};
+
 struct user_mm {
     uint32_t slot;
     uint32_t pdpt_phys;   /* value to load into CR3 */
@@ -136,6 +151,8 @@ struct user_mm {
     uint32_t user_heap_next;
     struct user_heap_node *heap_list;
     struct user_heap_node *free_list;
+    char fs_cwd[USER_FS_PATH_MAX];
+    struct user_fs_fd fs_fds[USER_FS_MAX_FDS];
 };
 
 struct user_mm *paging_mm_create(void);

@@ -294,6 +294,10 @@ struct user_mm *paging_mm_create(void) {
         user_mm_objs[i].user_heap_next = USER_HEAP_START;
         user_mm_objs[i].heap_list = 0;
         user_mm_objs[i].free_list = 0;
+        user_mm_objs[i].fs_cwd[0] = '/';
+        user_mm_objs[i].fs_cwd[1] = '\0';
+        memset(user_mm_objs[i].fs_fds, 0,
+               sizeof(user_mm_objs[i].fs_fds));
 
         /* Give every address space the same supervisor-only low 4 MiB
          * identity map: boot stubs, the initial kernel stack, and other

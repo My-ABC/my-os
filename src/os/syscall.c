@@ -18,8 +18,8 @@
 #include "fs_lock.h"
 #include "vt.h"
 
-#define SYSFS_MAX_FDS 8U
-#define SYSFS_PATH_MAX 128U
+#define SYSFS_MAX_FDS USER_FS_MAX_FDS
+#define SYSFS_PATH_MAX USER_FS_PATH_MAX
 
 extern const uint8_t elf_demo_start[];
 extern const uint8_t elf_demo_end[];
@@ -149,14 +149,10 @@ static int sys_gets(char *buf, int size, struct irq_frame *frame) {
 }
 uint32_t syscall_switch_frame;
 
-struct sysfs_fd {
-    uint8_t used;
-    uint8_t mode;
-    uint32_t offset;
-    char path[SYSFS_PATH_MAX];
-};
-
-static struct sysfs_fd sysfs_fds[SYSFS_MAX_FDS];
+/* The fd table and cwd are per-process state living in user_mm
+ * (R11-P1-2): sysfs_fds[] used to be a single global array, so any
+ * ring3 process could read or close another process's descriptors and
+ * relative paths resolved against a shared cwd. */
 
 static uint32_t user_pages_for_size(uint32_t size) {
     return (size + PAGE_SIZE - 1U) / PAGE_SIZE;
@@ -448,22 +444,23 @@ static void sysfs_readdir_cb(const char *name, uint32_t attr,
     (void)size;
 }
 
-static int sysfs_resolve_path(uint32_t user_path, char *out,
-                              uint32_t out_size) {
-    if (!fat32_mounted()) return -1;
+static int sysfs_resolve_path(struct user_mm *mm, uint32_t user_path,
+                              char *out, uint32_t out_size) {
+    if (!fat32_mounted() || mm == 0) return -1;
     char input[SYSFS_PATH_MAX];
     if (sys_copy_user_string(user_path, input, sizeof(input)) < 0) return -1;
-    return fat32_resolve_path(input, out, out_size);
+    return fat32_resolve_path_in(input, out, out_size, mm->fs_cwd);
 }
 
-static int sysfs_fd_index(uint32_t fd) {
-    return fd < SYSFS_MAX_FDS && sysfs_fds[fd].used != 0U ? (int)fd : -1;
+static int sysfs_fd_index(struct user_fs_fd *fds, uint32_t fd) {
+    return fd < SYSFS_MAX_FDS && fds[fd].used != 0U ? (int)fd : -1;
 }
 
-static int sysfs_fopen(uint32_t user_path, uint32_t mode) {
-    if (mode > SYSFS_O_RDWR) return -1;
+static int sysfs_fopen(struct user_mm *mm, uint32_t user_path,
+                       uint32_t mode) {
+    if (mm == 0 || mode > SYSFS_O_RDWR) return -1;
     char path[SYSFS_PATH_MAX];
-    if (sysfs_resolve_path(user_path, path, sizeof(path)) != 0) return -1;
+    if (sysfs_resolve_path(mm, user_path, path, sizeof(path)) != 0) return -1;
 
     uint32_t size = 0U;
     int is_dir = 0;
@@ -471,19 +468,29 @@ static int sysfs_fopen(uint32_t user_path, uint32_t mode) {
     if (is_dir != 0 || (exists == 0 && mode == SYSFS_O_RDONLY)) return -1;
 
     for (uint32_t i = 0; i < SYSFS_MAX_FDS; ++i) {
-        if (sysfs_fds[i].used == 0U) {
-            sysfs_fds[i].used = 1U;
-            sysfs_fds[i].mode = (uint8_t)mode;
-            sysfs_fds[i].offset = 0U;
-            strncpy(sysfs_fds[i].path, path, SYSFS_PATH_MAX - 1U);
-            sysfs_fds[i].path[SYSFS_PATH_MAX - 1U] = '\0';
+        if (mm->fs_fds[i].used == 0U) {
+            mm->fs_fds[i].used = 1U;
+            mm->fs_fds[i].mode = (uint8_t)mode;
+            mm->fs_fds[i].offset = 0U;
+            strncpy(mm->fs_fds[i].path, path, SYSFS_PATH_MAX - 1U);
+            mm->fs_fds[i].path[SYSFS_PATH_MAX - 1U] = '\0';
             return (int)i;
         }
     }
     return -1;
 }
 
-static int sysfs_fread(struct sysfs_fd *fd, uint32_t buf, uint32_t size) {
+/* Release every fd owned by `mm`. Entries carry no kernel handle —
+ * FS_CLOSE only clears the slot — so dropping the table is the whole
+ * close operation. Called from release_process_resources so kill and
+ * exit paths cannot leak descriptors into a reused mm slot. */
+void sysfs_close_all(struct user_mm *mm) {
+    if (mm != 0) {
+        memset(mm->fs_fds, 0, sizeof(mm->fs_fds));
+    }
+}
+
+static int sysfs_fread(struct user_fs_fd *fd, uint32_t buf, uint32_t size) {
     if (!sys_user_buffer_ok(buf, size, 1)) return -1;
     if (size == 0U) return 0;
 
@@ -507,7 +514,7 @@ static int sysfs_fread(struct sysfs_fd *fd, uint32_t buf, uint32_t size) {
     return (int)chunk;
 }
 
-static int sysfs_fwrite(struct sysfs_fd *fd, uint32_t buf, uint32_t size) {
+static int sysfs_fwrite(struct user_fs_fd *fd, uint32_t buf, uint32_t size) {
     if (fd->mode != SYSFS_O_RDWR) return -1;
     if (!sys_user_buffer_ok(buf, size, 0)) return -1;
     if (size == 0U) return 0;
@@ -862,7 +869,10 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                     return ring3_set_foreground(a1) == 0 ? 0 : (uint32_t)-1;
                 case PROC_EXEC: {
                     char path[SYSFS_PATH_MAX];
-                    if (sysfs_resolve_path(a1, path, sizeof(path)) != 0) {
+                    struct user_mm *exec_mm = ring3_current_mm();
+                    if (exec_mm == 0 ||
+                        sysfs_resolve_path(exec_mm, a1, path,
+                                           sizeof(path)) != 0) {
                         return (uint32_t)-1;
                     }
                     /* Snapshot the caller vt's screen before the child
@@ -935,57 +945,61 @@ uint32_t syscall_handler(struct irq_frame *frame) {
 
 #define FS_RET(x) do { result = (uint32_t)(x); goto sys_fs_done; } while (0)
 
-/* SYS_FS dispatch runs under the FS lock: sysfs_fds, the readdir
- * callback context, g_cwd and the FAT32 scratch buffers are all
- * shared globals that a timer-preempted process could otherwise
- * clobber mid-operation. */
+/* SYS_FS dispatch runs under the FS lock: the per-process fd table
+ * and cwd (in user_mm), the readdir callback context, g_cwd and the
+ * FAT32 scratch buffers are all shared globals that a
+ * timer-preempted process could otherwise clobber mid-operation. */
 static uint32_t sys_fs_dispatch(uint32_t op, uint32_t a1, uint32_t a2,
                                 uint32_t a3) {
     uint32_t result = (uint32_t)-1;
+    struct user_mm *mm = ring3_current_mm();
     fs_lock_enter();
     switch (op) {
         case FS_OPEN:
-            FS_RET((uint32_t)sysfs_fopen(a1, a2));
+            FS_RET((uint32_t)sysfs_fopen(mm, a1, a2));
         case FS_CLOSE: {
-            int index = sysfs_fd_index(a1);
+            if (mm == 0) FS_RET((uint32_t)-1);
+            int index = sysfs_fd_index(mm->fs_fds, a1);
             if (index < 0) FS_RET((uint32_t)-1);
-            memset(&sysfs_fds[index], 0, sizeof(sysfs_fds[index]));
+            memset(&mm->fs_fds[index], 0, sizeof(mm->fs_fds[index]));
             FS_RET(0);
         }
         case FS_READ: {
-            int index = sysfs_fd_index(a1);
+            if (mm == 0) FS_RET((uint32_t)-1);
+            int index = sysfs_fd_index(mm->fs_fds, a1);
             if (index < 0) FS_RET((uint32_t)-1);
-            FS_RET((uint32_t)sysfs_fread(&sysfs_fds[index], a2, a3));
+            FS_RET((uint32_t)sysfs_fread(&mm->fs_fds[index], a2, a3));
         }
         case FS_WRITE: {
-            int index = sysfs_fd_index(a1);
+            if (mm == 0) FS_RET((uint32_t)-1);
+            int index = sysfs_fd_index(mm->fs_fds, a1);
             if (index < 0) FS_RET((uint32_t)-1);
-            FS_RET((uint32_t)sysfs_fwrite(&sysfs_fds[index], a2, a3));
+            FS_RET((uint32_t)sysfs_fwrite(&mm->fs_fds[index], a2, a3));
         }
         case FS_UNLINK: {
             char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(a1, path, sizeof(path)) != 0) {
+            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
                 FS_RET((uint32_t)-1);
             }
             FS_RET(fat32_delete_file(path) == 0 ? 0U : (uint32_t)-1);
         }
         case FS_MKDIR: {
             char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(a1, path, sizeof(path)) != 0) {
+            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
                 FS_RET((uint32_t)-1);
             }
             FS_RET(fat32_make_directory(path) == 0 ? 0U : (uint32_t)-1);
         }
         case FS_RMDIR: {
             char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(a1, path, sizeof(path)) != 0) {
+            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
                 FS_RET((uint32_t)-1);
             }
             FS_RET(fat32_remove_directory(path) == 0 ? 0U : (uint32_t)-1);
         }
         case FS_STAT: {
             char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(a1, path, sizeof(path)) != 0) {
+            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
                 FS_RET((uint32_t)-1);
             }
             uint32_t size = 0U;
@@ -994,29 +1008,37 @@ static uint32_t sys_fs_dispatch(uint32_t op, uint32_t a1, uint32_t a2,
             FS_RET(is_dir != 0 ? (uint32_t)-2 : size);
         }
         case FS_GETCWD: {
-            if (!sys_user_buffer_ok(a1, a2, 1)) FS_RET((uint32_t)-1);
-            char cwd[SYSFS_PATH_MAX];
-            int length = fat32_get_cwd(cwd, sizeof(cwd));
-            if (length < 0 || (uint32_t)length + 1U > a2) {
+            if (mm == 0 || !sys_user_buffer_ok(a1, a2, 1)) {
                 FS_RET((uint32_t)-1);
             }
-            memcpy((void *)a1, cwd, (uint32_t)length + 1U);
-            FS_RET((uint32_t)length);
+            uint32_t length = strlen(mm->fs_cwd);
+            if (length + 1U > a2) {
+                FS_RET((uint32_t)-1);
+            }
+            memcpy((void *)a1, mm->fs_cwd, length + 1U);
+            FS_RET(length);
         }
         case FS_CHDIR: {
             char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(a1, path, sizeof(path)) != 0 ||
-                fat32_list_directory(path, 0) != 0 ||
-                fat32_set_cwd(path) != 0) {
+            if (mm == 0 ||
+                sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0 ||
+                fat32_list_directory(path, 0) != 0) {
                 FS_RET((uint32_t)-1);
             }
+            /* `path` is the resolved absolute normalized form; store it
+             * as this process's cwd (bounded by USER_FS_PATH_MAX). */
+            uint32_t length = strlen(path);
+            if (length + 1U > sizeof(mm->fs_cwd)) {
+                FS_RET((uint32_t)-1);
+            }
+            memcpy(mm->fs_cwd, path, length + 1U);
             FS_RET(0);
         }
         case FS_RENAME: {
             char old_path[SYSFS_PATH_MAX];
             char new_path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(a1, old_path, sizeof(old_path)) != 0 ||
-                sysfs_resolve_path(a2, new_path, sizeof(new_path)) != 0) {
+            if (sysfs_resolve_path(mm, a1, old_path, sizeof(old_path)) != 0 ||
+                sysfs_resolve_path(mm, a2, new_path, sizeof(new_path)) != 0) {
                 FS_RET((uint32_t)-1);
             }
             FS_RET(fat32_move(old_path, new_path) == 0 ? 0U : (uint32_t)-1);
@@ -1024,7 +1046,7 @@ static uint32_t sys_fs_dispatch(uint32_t op, uint32_t a1, uint32_t a2,
         case FS_READDIR: {
             if (!sys_user_buffer_ok(a2, a3, 1)) FS_RET((uint32_t)-1);
             char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(a1, path, sizeof(path)) != 0) {
+            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
                 FS_RET((uint32_t)-1);
             }
             sysfs_readdir_ctx.buf = (char *)kmalloc(4096);

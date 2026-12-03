@@ -413,23 +413,24 @@ int fat32_set_cwd(const char *path) {
 
 
 
-static int fat32_resolve_path_impl(const char *input, char *output, uint32_t size) {
+static int fat32_resolve_path_impl(const char *input, char *output,
+                                   uint32_t size, const char *cwd) {
     char combined[256];
     const char *path = input != 0 ? input : "";
     uint32_t length;
 
-    if (size < 2U) return -1;
+    if (size < 2U || cwd == 0) return -1;
     if (path[0] == '/') {
         length = strlen(path);
         if (length >= sizeof(combined)) return -1;
         memcpy(combined, path, length + 1U);
     } else {
-        uint32_t cwd_length = strlen(g_cwd);
+        uint32_t cwd_length = strlen(cwd);
         uint32_t path_length = strlen(path);
         uint32_t separator = cwd_length > 1U && path_length > 0U ? 1U : 0U;
         length = cwd_length + separator + path_length;
         if (length >= sizeof(combined)) return -1;
-        memcpy(combined, g_cwd, cwd_length);
+        memcpy(combined, cwd, cwd_length);
         if (separator != 0U) combined[cwd_length] = '/';
         memcpy(combined + cwd_length + separator, path, path_length + 1U);
     }
@@ -472,7 +473,19 @@ static int fat32_resolve_path_impl(const char *input, char *output, uint32_t siz
 int fat32_resolve_path(const char *input, char *output, uint32_t size) {
     int result;
     fs_lock_enter();
-    result = fat32_resolve_path_impl(input, output, size);
+    result = fat32_resolve_path_impl(input, output, size, g_cwd);
+    fs_lock_leave();
+    return result;
+}
+
+/* Resolve `input` against an explicit cwd (used by ring3 processes,
+ * whose working directory lives in their own user_mm rather than the
+ * kernel shell's g_cwd). `cwd` must be an absolute normalized path. */
+int fat32_resolve_path_in(const char *input, char *output, uint32_t size,
+                          const char *cwd) {
+    int result;
+    fs_lock_enter();
+    result = fat32_resolve_path_impl(input, output, size, cwd);
     fs_lock_leave();
     return result;
 }

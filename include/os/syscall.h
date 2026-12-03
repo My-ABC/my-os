@@ -89,4 +89,8 @@ void sys_free(void *ptr);
 void sys_shutdown(void);
 void sys_reboot(void);
 uint32_t sys_getpid(void);
+struct user_mm;
+/* Drop every fd owned by the process mm (R11-P1-2); called from
+ * release_process_resources on exit/kill. */
+void sysfs_close_all(struct user_mm *mm);
 #endif

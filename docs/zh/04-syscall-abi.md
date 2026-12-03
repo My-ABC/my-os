@@ -112,11 +112,11 @@ English: [English version](../en/04-syscall-abi.md)
 
 ## 文件系统调用
 
-- **路径解析**：所有路径参数都是用户态 NUL 结尾字符串，先按当前工作目录解析并规范化（`fat32_resolve_path`，与 Shell 共用同一个 `g_cwd`，支持相对路径、`.`、`..`），再调用 FAT32。路径最长 127 字符。
-- **文件描述符**：内核维护一张全局 fd 表（`SYSFS_MAX_FDS` = 8 项），fd 是表项下标 0–7。fd 表是全局的、不是每进程独立的；进程退出时**不会**自动关闭其打开的 fd（后续进程可能继承同一文件偏移状态，属已知限制）。
+- **路径解析**：所有路径参数都是用户态 NUL 结尾字符串，先按*调用进程自己的*工作目录解析并规范化（`fat32_resolve_path_in` 配合 `mm->fs_cwd`，支持相对路径、`.`、`..`），再调用 FAT32。路径最长 127 字符。
+- **文件描述符**：每个进程在自己的 `user_mm` 中持有独立 fd 表（`USER_FS_MAX_FDS` = 8 项 `struct user_fs_fd`），fd 是表项下标 0–7，记录解析后的绝对路径与字节偏移——没有内核文件句柄。进程退出/被杀时 `release_process_resources` 调用 `sysfs_close_all` 统一清空，fd 不会泄漏到复用的 mm 槽位。
 - **读写语义**：FAT32 层只有整文件读写接口，因此 `FS_READ` 每次调用都重新读取整个文件（≤ `FAT32_MAX_FILE_SIZE` = 1 MiB）到内核缓冲再拷贝偏移处数据；`FS_WRITE` 采用 read-modify-write：读出现有内容、在偏移处覆盖、按 `max(原大小, 偏移+长度)` 整文件写回。大文件/频繁小写性能较差，属已知限制。
 - **用户指针校验**：`IO_WRITE`、`IO_READ`、FS 系列调用和 `TIME_TO` 都会校验指针——`IO_WRITE` 经 `sys_copy_user_string` 拷贝（4096 字节上限），`IO_READ`/FS/`TIME_TO` 用 `sys_user_buffer_ok` 检查；非法指针返回 -1 而不是 panic。校验要求页面在当前 `user_mm` 中*已映射*（`paging_mm_get_phys`），而不仅是落在已登记范围内。`IO_GETCHAR` 无指针参数；`MEMORY_FREE`/`MEMORY_REALLOC` 在解引用块头前会把指针范围校验到用户堆内（仍未校验的部分见已知限制）。
-- **工作目录**：`g_cwd` 存于 `src/fs/fat32.c`，Shell 的 `cd`/提示符与用户态 `FS_GETCWD`/`FS_CHDIR` 共享同一目录。
+- **工作目录**：每个进程的 cwd 是 `mm->fs_cwd`（128 字节绝对规范化路径，初始为 `/`）；`FS_GETCWD`/`FS_CHDIR` 与所有相对路径解析都作用于调用者自己的副本。内核 Shell 保留 `src/fs/fat32.c` 中的 `g_cwd`——用户进程不再共享或干扰它。新启动的进程从 `/` 开始（`PROC_EXEC` 不继承 cwd）。
 
 ## 进程退出（`PROC_EXIT`）
 
@@ -136,5 +136,5 @@ pending/blocked/handler 状态、Ctrl+C `SIGINT` 投递、经
 - **阻塞调用只在等待点让出**：`IO_READ`/`IO_GETCHAR` 期间 IRQ0 照常触发，但 `ring3_timer_switch` 看到的是内核态帧而直接返回。`sys_gets`/`IO_GETCHAR` 的键盘等待与 `TIME_SLEEP` 睡眠都会经 yield 合作式让出：handler 回退 `eip` 越过 `int 0x80`，经 `syscall_switch_frame` 转入保存的内核帧，并返回打包好的 `(class << 8) | op` 字——桩把它写进帧的 `eax` 槽，重启的 `int 0x80` 再从 `ah`/`al` 解出同样的 class/op（`ecx`/`edx`/`esi` 参数保持不动；`ebx` 不属于 ABI）。`sys_gets` 另有按进程保存的续读状态，行中途让出不会丢已读字符；因此输入等待期间其它 Ring 3 进程可以运行，但做非等待工作的 syscall 仍不可被抢占。
 - **`IO_READ`/`IO_GETCHAR` 只认键盘**：不经过文件/控制台抽象，且无前台检查——同一 vt 上的后台进程可以消费本应属于前台进程的按键。方向键以控制字节 `KEYBOARD_KEY_UP`/`DOWN`/`LEFT`/`RIGHT`（0x01–0x04）形式下发：`IO_GETCHAR` 将其作为普通字符返回，`IO_READ` 原样写入缓冲区并回显——需要行编辑的调用方应自行过滤或改用 `IO_GETCHAR`。
 - **无设备访问接口**（串口、ATA 直访等）；无进程创建/等待类调用（`PROC_EXIT` 已有，`kill` 仍只能由 Shell 发起）。
-- fd 表全局共享且进程退出不回收 fd；`FS_READ`/`FS_WRITE` 为整文件读改写，I/O 复杂度高。
+- `FS_READ`/`FS_WRITE` 为整文件读改写，I/O 复杂度高。
 - `IO_WRITE` 的前后台抑制是隐式行为，调用方无法主动选择输出通道。
