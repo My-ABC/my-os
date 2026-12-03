@@ -8,7 +8,12 @@ int find_entry_in_cluster_chain(uint32_t cluster, const uint8_t name[11],
                                        struct dir_entry_location *location,
                                        uint8_t *entry_out) {
     uint32_t chain = cluster;
-    while (chain >= 2U && chain < FAT32_END_CLUSTER) {
+    uint32_t chain_count = 0U;
+    /* A corrupted/cyclic FAT chain must not loop forever while IRQs
+     * are masked by fs_lock: cap traversal at the volume cluster
+     * count and report the filesystem as damaged. */
+    while (chain >= 2U && chain < FAT32_END_CLUSTER &&
+           chain_count++ < fat32_cluster_limit()) {
         if (read_cluster(chain) != 0) return -1;
         for (uint32_t offset = 0; offset < g_fs.cluster_size; offset += 32U) {
             uint8_t *entry = g_cluster + offset;
@@ -26,7 +31,9 @@ int find_entry_in_cluster_chain(uint32_t cluster, const uint8_t name[11],
         }
         chain = fat_next_cluster(chain);
     }
-    return 0;
+    /* Loop ended by the chain bound rather than by EOC/invalid
+     * cluster: treat as corruption, not as "entry absent". */
+    return chain_count > fat32_cluster_limit() ? -1 : 0;
 }
 
 
@@ -44,8 +51,10 @@ int find_entry_by_name(uint32_t cluster, const char *name,
     lfn_reset(&sequence);
     uint32_t chain = cluster;
     uint32_t chain_count = 0U;
-    while (chain >= 2U && chain < FAT32_END_CLUSTER &&
-           chain_count++ < fat32_cluster_limit()) {
+    while (chain >= 2U && chain < FAT32_END_CLUSTER) {
+        /* Cyclic/corrupt chains are bounded by the volume cluster
+         * count; exceeding it is an error, not "entry absent". */
+        if (chain_count++ >= fat32_cluster_limit()) return -1;
         if (read_cluster(chain) != 0) return -1;
         for (uint32_t offset = 0U; offset < g_fs.cluster_size; offset += 32U) {
             uint8_t *entry = g_cluster + offset;
@@ -281,7 +290,12 @@ static int fat32_list_directory_impl(const char *path, fat32_list_callback_t cal
     if (cluster < 2U) return -1;
     struct lfn_sequence sequence;
     lfn_reset(&sequence);
-    while (cluster >= 2U && cluster < FAT32_END_CLUSTER) {
+    uint32_t chain_count = 0U;
+    /* Same cyclic-chain guard as find_entry_in_cluster_chain: without
+     * it a looping directory chain spins forever under fs_lock's
+     * cli and the kernel loses all interrupts. */
+    while (cluster >= 2U && cluster < FAT32_END_CLUSTER &&
+           chain_count++ < fat32_cluster_limit()) {
         if (read_cluster(cluster) != 0) return -1;
         for (uint32_t offset = 0; offset < g_fs.cluster_size; offset += 32U) {
             uint8_t *entry = g_cluster + offset;
@@ -308,7 +322,7 @@ static int fat32_list_directory_impl(const char *path, fat32_list_callback_t cal
         }
         cluster = fat_next_cluster(cluster);
     }
-    return 0;
+    return chain_count > fat32_cluster_limit() ? -1 : 0;
 }
 int fat32_list_directory(const char *path, fat32_list_callback_t callback) {
     int result;
