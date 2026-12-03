@@ -116,7 +116,7 @@ uint32_t paging_is_user_address(uint32_t virtual_addr);
  * ring3 process cannot forge links or sizes that the allocator would
  * then dereference. `start_addr`/`pages` describe the VA range;
  * `size` is the last requested byte count; `free` marks reusable
- * blocks whose first page stays mapped. */
+ * blocks whose pages are all unmapped until reallocated. */
 struct user_heap_node {
     uint32_t start_addr;
     uint32_t pages;

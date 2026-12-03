@@ -65,7 +65,7 @@ English: [English version](../en/04-syscall-abi.md)
 | 3 | `MEMORY_REALLOC` | `ecx` = 指针，`edx` = 新字节数 | 新指针，失败返回 0；`ptr == 0` 等价于 malloc，`size == 0` 等价于 free |
 | 4 | `MEMORY_FREE` | `ecx` = 指针 | 0；`NULL` 或越界指针被静默忽略 |
 
-用户堆范围：`0x01000000`–`0x40000000`（`USER_HEAP_START`/`USER_HEAP_END`），按页分配并映射为 USER 页；返回指针是块数据区的页对齐起始地址。块元数据（`struct user_heap_node`：start/pages/size/free/next）位于内核空间，由 `kmalloc` 分配——绝不在用户页内，用户代码无法伪造分配器状态。释放后的块保留首页映射并进入按进程划分的空闲链表供复用；`MEMORY_FREE`/`MEMORY_REALLOC` 按 `start_addr` 精确匹配解析指针，其余一律静默忽略。页表或页映射失败时分配返回 0；新分配的物理页和元数据会回收，复用块恢复映射失败时会回收已恢复的尾页并继续保持空闲。超过堆跨度的请求在入口直接拒绝（`MEMORY_MALLOC`/`CALLOC`/`REALLOC` 返回 0）。
+用户堆范围：`0x01000000`–`0x40000000`（`USER_HEAP_START`/`USER_HEAP_END`），按页分配并映射为 USER 页；返回指针是块数据区的页对齐起始地址。块元数据（`struct user_heap_node`：start/pages/size/free/next）位于内核空间，由 `kmalloc` 分配——绝不在用户页内，用户代码无法伪造分配器状态。释放后的块所有页面（含首页）都会解除映射并进入按进程划分的空闲链表供复用——野指针访问会直接缺页而非静默写入；`MEMORY_FREE`/`MEMORY_REALLOC` 按 `start_addr` 精确匹配解析指针，其余一律静默忽略。页表或页映射失败时分配返回 0；新分配的物理页和元数据会回收，复用块恢复映射失败时会回收已恢复的页面并继续保持空闲。超过堆跨度的请求在入口直接拒绝（`MEMORY_MALLOC`/`CALLOC`/`REALLOC` 返回 0）。
 
 ## `SYS_POWER`（4）
 

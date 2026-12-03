@@ -158,26 +158,26 @@ static uint32_t user_pages_for_size(uint32_t size) {
     return (size + PAGE_SIZE - 1U) / PAGE_SIZE;
 }
 
-static void user_unmap_tail(struct user_mm *mm,
+static void user_unmap_all(struct user_mm *mm,
                             struct user_heap_node *node);
 
-/* Restore pages 1..pages-1 of a heap block: page 0 stays mapped even
- * while the block is free, so only the tail needs demand mapping. */
+/* Restore every page of a heap block: free unmaps the whole VA range
+ * (first page included), so reuse must remap all of it. */
 static uint32_t user_restore_pages(struct user_mm *mm,
                                    struct user_heap_node *node) {
-    for (uint32_t page = 1U; page < node->pages; ++page) {
+    for (uint32_t page = 0; page < node->pages; ++page) {
         uint32_t virtual_addr = node->start_addr + page * PAGE_SIZE;
         if (paging_mm_get_phys(mm, virtual_addr) == 0U) {
             uint64_t physical = pmm_alloc_page();
             if (physical == 0U) {
-                user_unmap_tail(mm, node);
+                user_unmap_all(mm, node);
                 return 0;
             }
             if (!paging_mm_map(mm, virtual_addr, physical,
                                PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER |
                                PAGE_NX)) {
                 pmm_free_page(physical);
-                user_unmap_tail(mm, node);
+                user_unmap_all(mm, node);
                 return 0;
             }
         }
@@ -185,10 +185,12 @@ static uint32_t user_restore_pages(struct user_mm *mm,
     return 1;
 }
 
-/* Unmap pages 1..pages-1 and return their frames to the PMM. */
-static void user_unmap_tail(struct user_mm *mm,
-                            struct user_heap_node *node) {
-    for (uint32_t page = 1U; page < node->pages; ++page) {
+/* Unmap every page of a heap block and return the frames to the PMM.
+ * Page 0 is included: a freed block must leave no mapped page behind,
+ * otherwise a stale pointer could keep writing to it silently (UAF). */
+static void user_unmap_all(struct user_mm *mm,
+                           struct user_heap_node *node) {
+    for (uint32_t page = 0; page < node->pages; ++page) {
         uint32_t virtual_addr = node->start_addr + page * PAGE_SIZE;
         uint64_t physical_addr = paging_mm_get_phys(mm, virtual_addr);
         paging_mm_unmap(mm, virtual_addr);
@@ -313,7 +315,7 @@ static void user_free(struct user_mm *mm, void *ptr) {
         return;
     }
 
-    user_unmap_tail(mm, node);
+    user_unmap_all(mm, node);
     node->free = 1;
     node->size = 0;
     node->free_next = mm->free_list;

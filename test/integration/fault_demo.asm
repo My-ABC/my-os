@@ -117,10 +117,22 @@ fault_demo_code:
     mov eax, (SYS_IO << 8) | IO_WRITE
     mov ecx, heapu_msg + VBASE
     int 0x80
-    ; 0x30000000 sits inside USER_HEAP_* but was never allocated to any
-    ; heap node: the demand-map handler must refuse it and kill the
-    ; process instead of silently mapping the page (R11-P1-3).
-    mov dword [0x30000000], 0x4F4F4D21
+    ; malloc one page and prove it is writable, then free it.
+    ; user_free unmaps every page of the block — first page included —
+    ; so the stale-pointer write below must fault and kill the process
+    ; instead of silently succeeding (freed-page UAF, R11-P1-3 follow-up).
+    mov ecx, 0x1000
+    mov eax, (SYS_MEMORY << 8) | MEMORY_MALLOC
+    int 0x80
+    test eax, eax
+    jz .halt
+    push eax                        ; save ptr on the user stack
+    mov dword [eax], 0x4C495645     ; live write must succeed
+    mov ecx, eax
+    mov eax, (SYS_MEMORY << 8) | MEMORY_FREE
+    int 0x80
+    mov ecx, [esp]                  ; reload ptr (esp survives int 0x80)
+    mov dword [ecx], 0x44454144     ; UAF write to freed page 0 -> kill
 %else
     ; Heap free-list metadata moved to kernel memory (P1-7), so the
     ; forged-`next` kernel panic demo is no longer expressible here;
