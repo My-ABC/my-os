@@ -69,9 +69,12 @@ uint32_t isr14_handler(struct registers* regs) {
     serial_print("\n");
 
     if ((regs->err_code & 0x1U) == 0U) {
+        /* Heap addresses must belong to a live allocation node before
+         * demand-mapping is allowed; image/stack ranges keep the
+         * registered-window check. Wild or freed heap VAs are killed. */
         int permitted = paging_is_user_address(fault_addr) &&
             (ring3_user_range_permitted(fault_addr) ||
-             sys_user_heap_contains(fault_addr));
+             sys_user_heap_allocated(fault_addr));
         if (permitted && isr14_demand_map(fault_addr)) {
             serial_print("[PAGE FAULT] Demand-mapped user page\n");
             return 0;

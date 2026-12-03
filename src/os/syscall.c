@@ -365,6 +365,33 @@ uint32_t sys_user_heap_contains(uint32_t addr) {
     return addr >= USER_HEAP_START && addr < USER_HEAP_END;
 }
 
+/* 1 when `addr` falls inside a live (allocated, not freed) heap
+ * node's VA range in the current process's mm. Demand-mapping is only
+ * legitimate for pages an allocation actually owns — a wild pointer
+ * or a released block must fault instead of being silently mapped
+ * (R11-P1-3). */
+static int user_heap_node_contains(struct user_mm *mm, uint32_t addr) {
+    struct user_heap_node *node = mm->heap_list;
+    while (node != 0) {
+        if (node->free == 0U) {
+            uint32_t start = node->start_addr;
+            uint32_t end = start + node->pages * PAGE_SIZE;
+            if (addr >= start && addr < end) {
+                return 1;
+            }
+        }
+        node = node->next;
+    }
+    return 0;
+}
+
+uint32_t sys_user_heap_allocated(uint32_t addr) {
+    if (!sys_user_heap_contains(addr)) return 0;
+    struct user_mm *mm = ring3_current_mm();
+    if (mm == 0) return 0;
+    return (uint32_t)user_heap_node_contains(mm, addr);
+}
+
 /* Validate that every page covering [addr, addr+len) is mapped for
  * the requested access in the current process's address space.
  * Range-permission checks are not sufficient: a permitted-but-unmapped

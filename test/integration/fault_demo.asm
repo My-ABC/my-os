@@ -10,7 +10,8 @@ global fault_demo_end
 ;   0 = stack.elf  : grow the user stack to force demand mapping, then halt
 ;   1 = faultu.elf : print a marker, then touch an unregistered user address
 ;   2 = faultp.elf : print a marker, then write to its own read-only code page
-;   3 = oom.elf    : exhaust the user heap, then fault until demand mapping fails
+;   3 = oom.elf    : exhaust the user heap, then grow the stack until demand mapping fails
+;   4 = heapu.elf  : write to a never-allocated heap VA; must be killed (R11-P1-3)
 %ifndef FAULT_MODE
 %define FAULT_MODE 0
 %endif
@@ -96,15 +97,30 @@ fault_demo_code:
     int 0x80
     test eax, eax
     jnz .small
-    ; 0x30000000 sits inside USER_HEAP_* but was never allocated, so each
-    ; touch is a permitted demand-map fault. With the PMM empty the handler
-    ; must kill this process instead of mapping the page.
-    mov edi, 0x30000000
+    ; Grow the stack into untouched pages: every store below the
+    ; mapped region is a permitted demand-map fault. With the PMM
+    ; drained the handler must kill this process (OOM) instead of
+    ; mapping the page. (Unallocated heap VAs are no longer
+    ; demand-mappable at all — see heapu.elf / R11-P1-3.)
+    mov edi, esp
+    and edi, ~0xFFF
+    sub edi, 0x1000
+    mov ebp, esp
+    sub ebp, 0x6000        ; stay well inside the 32 KiB stack window
 .touch:
+    cmp edi, ebp
+    jb .halt
     mov dword [edi], 0x4F4F4D21
-    add edi, 0x1000
-    cmp edi, 0x3FF00000
-    jb .touch
+    sub edi, 0x1000
+    jmp .touch
+%elif FAULT_MODE = 4
+    mov eax, (SYS_IO << 8) | IO_WRITE
+    mov ecx, heapu_msg + VBASE
+    int 0x80
+    ; 0x30000000 sits inside USER_HEAP_* but was never allocated to any
+    ; heap node: the demand-map handler must refuse it and kill the
+    ; process instead of silently mapping the page (R11-P1-3).
+    mov dword [0x30000000], 0x4F4F4D21
 %else
     ; Heap free-list metadata moved to kernel memory (P1-7), so the
     ; forged-`next` kernel panic demo is no longer expressible here;
@@ -118,6 +134,7 @@ stack_ok:     db "STACK-OK", 10, 0
 unmapped_msg: db "UNMAPPED-NEXT", 10, 0
 prot_msg:     db "PROT-NEXT", 10, 0
 oom_msg:      db "OOM-NEXT", 10, 0
+heapu_msg:    db "HEAPU-NEXT", 10, 0
 
     times 0x200 - ($ - fault_demo_start) db 0
 fault_demo_end:
