@@ -1,9 +1,98 @@
 # MyOS 代码审计报告（P0–P3）
 
-- 最新审计基线：第十轮 @ `58fd3e6`（对该提交的全仓实现代码审查；本轮仅更新本报告）
+- 最新审计基线：第十一轮 @ `68098c7`（对当前 HEAD 的全仓实现代码审查；本轮新增交叉审计结论并更新报告）
+- 前序审计基线：第十轮 @ `58fd3e6`；合并至 `68098c7` 的引导器、FAT32、VBE/VT 等修复仍按报告中的修复状态核对
 - 历史审计：第九轮复审 `65cc5b7` 信号栈与 trampoline 边界；第八轮复审 `af37f1a` 的 VT/前台门控修复；更早轮次及修复状态见下文历史记录
-- 范围与方法：按 `.github/agents/my-os-kernel.agent.md` 架构约束审查 boot/汇编入口、headers、`src/`、mini-libc 与测试覆盖；跟踪内存映射/所有权、Ring 3/syscall、FAT32/ATA、VT/VBE、ACPI 等跨层调用与错误路径，并与既有审计项逐一比对
-- 验证：`make build`、`make test`（47/47）、`make test-qemu` 均通过；另运行 `make test-qemu-highmem`，QEMU 成功分配、映射、读写校验并释放 4 GiB 以上物理页。测试通过不覆盖本轮列出的固件异常、单 FAT 卷及 I/O/OOM 故障注入路径
+- 范围与方法：按 `.github/agents/my-os-kernel.agent.md` 架构约束审查 boot/汇编入口、headers、`src/`、mini-libc、用户态示例与测试覆盖；跟踪内存映射/所有权、Ring 3/syscall、FAT32/ATA、VT/VBE、ACPI 等跨层调用与错误路径，并与既有审计项逐一比对；本轮使用独立的启动/内存、进程/syscall、存储/Shell 分区复核去重
+- 验证：当前 HEAD `make build` 通过；`make test` 实测 49/49（49 个 unittest 实例，含 shell/C 合约检查）；仓库既有报告记录 `make test-qemu`、`make test-qemu-highmem` 在前序修复基线上通过。测试通过不覆盖本轮列出的异常固件、资源耗尽、真实硬件、部分 I/O 故障注入及分区族跨进程竞争路径
+
+## 第十一轮增量审计（当前 HEAD）
+
+本轮未发现可确认的正常启动路径必然死机的新增 P0。以下结论合并了分区复核；已与前序条目重复的项目标注为既有项复核，不重复计为新严重度。
+
+### P1 新增/强化
+
+#### R11-P1-1 FAT32 目录簇链无重复簇/簇数上界，循环链可让文件系统在关中断状态下永久运行
+
+`src/fs/fat32_dir.c:7-27` 的目录项遍历和 `src/fs/fat32_dir.c:278-316` 的目录列表未对重复簇或超过卷簇上限的链做统一终止；`src/fs/fs_lock.c:7-17` 会在 FAT32 操作期间关中断。
+
+损坏或恶意磁盘中的循环目录链可让 `ls`、递归复制或 `rmdir` 无限循环，并使整个内核失去 IRQ0/键盘响应。修复：所有簇链遍历统一检查簇范围、每簇只访问一次，并以卷簇上限作为硬预算。
+
+#### R11-P1-2 Ring 3 的全局 fd 表和全局 cwd 不是进程私有状态
+
+`src/os/syscall.c:159` 的 `sysfs_fds[]` 和文件系统全局 cwd 未绑定 PID/`user_mm`；进程退出或被 `SIGKILL` 不关闭 fd，另一个进程可复用已占用的 fd 号、继承路径偏移或受到前台进程切换后的 cwd 影响。
+
+修复：将 cwd 和 fd 表纳入进程/`user_mm`，进程退出统一关闭并释放；相对路径解析必须使用调用进程自己的 cwd 快照。
+
+#### R11-P1-3 堆和缺页语义允许任意合法堆 VA 被 demand-map 为可写页（强化既有 P2-3）
+
+`src/arch/x86/trap.c:18-31,64-65` 对整个 `[USER_HEAP_START, USER_HEAP_END)` 使用地址范围判断；只要地址落在堆范围且当前进程存在，缺页即建立可写页，没有分配块位图或页面所有权校验。
+
+已释放页、未分配间隙和跨进程地址混淆都可被写成有效映射，掩盖 UAF/野指针并可能提前触发内存耗尽。修复：在每进程元数据中记录已提交堆页，只允许 live heap node 的已分配页范围 demand-map。
+
+#### R11-P1-4 用户态页表未启用 NX/XD，栈和堆可执行
+
+`src/mm/paging.c:359-397` 创建 PTE 时没有 NX 位；`src/os/ring3.c:217-218` 和 `src/os/syscall.c:285-286` 未为栈/堆设置独立执行权限。
+
+修复：在 PAE 页表项中实现 NX，只有 ELF 可执行 PT_LOAD 获得可执行权限，栈、堆和数据页统一设为 NX。
+
+### P2 新增
+
+#### R11-P2-1 Ring 3 shell 的 `cp file file` 会先 unlink 源文件再读文件
+
+`src/shell/shell_ring3.c:577-585` 的 `copy_file` 打开源文件后直接 unlink 目标路径；目标等于源时，后续读取因相同路径已被删除而失败，原文件被破坏。
+
+修复：规范化并拒绝完全相同的源/目标；同一文件的 `.`/`..`、重复斜杠形式也应在归一化后比较。
+
+#### R11-P2-2 Ring 3 recursive copy 的路径 containment 可被等价路径绕过
+
+`src/shell/shell_ring3.c:151-155,958-963` 的 `path_within()` 只做字符串前缀检查，没有先归一化 `./dir/sub` 等等价路径。
+
+修复：先将源、目标归一化为绝对路径，再判断目标是否位于源目录内部；递归复制仍应保持目录深度和条目数有界。
+
+#### R11-P2-3 Ring 3 shell 的目录截断可被静默为成功（强化既有 P2-5）
+
+`src/os/syscall.c:432-445,1028-1045` 的 readdir staging 为固定 4096 字节；`src/shell/shell_ring3.c:40,537-560` 的目录条目缓存也有固定上限。超限时尾部条目被丢弃，调用方无法区分目录结束与缓冲截断。
+
+修复：提供 truncated/overflow 返回码或分页接口；`cp -r`、`rm -rf`、`mv` 等遇到截断必须失败，而不是报告成功。
+
+#### R11-P2-4 ATA 未拒绝超过 LBA28 的扇区地址
+
+`src/drivers/ata.c:96-108,121-130` 接受超出 28 位寻址范围的 LBA，请求中的高位在寄存器编码中被丢弃或遮蔽，可能将写操作别名到低地址扇区。
+
+修复：发命令前校验完整扇区范围满足 `lba <= 0x0FFFFFFF`，否则返回明确错误。
+
+#### R11-P2-5 ELF 重叠段可能把只读页面提升为可写
+
+`src/os/elf.c:70-82` 按 `PT_LOAD` 循环逐页合并权限；text/rodata 与 writable segment 共用一个物理页时，可由 writable 段提升整页 PTE。
+
+修复：拒绝重叠，或按页精确合并权限，保证只读段不会被同页可写段提升。
+
+#### R11-P2-6 前台进程控制未绑定调用进程的 VT
+
+`src/os/ring3.c:478-510` 和 `src/os/syscall.c:844-860` 的 `PROC_SET_FG` 接受任意 PID，调用方无需属于目标 VT。
+
+修复：要求调用进程与目标进程属于同一 VT，或仅允许内核 shell/supervisor 指定跨 VT 前台状态。
+
+#### R11-P2-7 ACPI 64 位地址在部分路径仍截断为 32 位
+
+`src/drivers/acpi.c:254-260,273-278,298-306` 对 XSDT、ACPI 表和 GAS 扩展地址的高 32 位处理不完整；固件表或寄存器位于 4 GiB 以上时会映射错地址。
+
+修复：保留并校验地址的高低 dword，拒绝无法在支持范围内映射的地址，并通过 64 位表项读取。
+
+#### R11-P2-8 VBE 小尺寸模式、滚动复制和 VT backing 失败未形成统一失败闭环
+
+`src/drivers/vbe.c:220-225,251-260` 在高度小于字符高度时可能得到零行并执行回绕；`src/drivers/vt.c:195-203,336-349` 在 backing 分配失败后仍可能残留 shell spawn/VT switch 状态。
+
+修复：拒绝低于一行字符的 framebuffer 模式；滚动前校验源/目标矩形；VBE/VT 任一 backing 显存映射失败时统一回退文本模式或禁用切换。
+
+### P3 增量
+
+1. `src/drivers/pit.c:10-16` 未校验 `hz==0` 或过高频率，零频率可产生除零/除数零。修复应把 divisor 钳制到 1–65535 并拒绝不支持值。
+2. `src/drivers/pic.c:30-40` 的 `pic_set_mask/pic_clear_mask` 未对 IRQ 范围做整体校验，非法 IRQ 可错误操作另一位或控制器。
+3. `src/drivers/keyboard.c:135-145` 的控制器应答等待、`src/drivers/rtc.c:13-18,49-61` 的 UIP 循环仍可无限等待，建议统一超时。
+4. `src/drivers/ata.c` 的扇区读写需要在内部统一限制 count 与 LBA28 上界，不能只由调用方判断。
+5. `src/shell/shell_ring3.c:922-938` 的 `write` 先 unlink 后写，空内容或 write 失败时可能删除已有文件，需事务化替换。
 
 ## 严重度定义
 
