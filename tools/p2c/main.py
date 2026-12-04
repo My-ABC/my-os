@@ -3,17 +3,44 @@ import sys
 if sys.version_info < (3, 12):
     raise RuntimeError("Python version must be >= 3.12")
 import ast
+import argparse
+from generator import GeneratorC
+
 
 def main():
-    if len(sys.argv) < 2:
-        print("Usage: python main.py <path_to_python_file>")
-        sys.exit(1)
-    python_file_path = sys.argv[1]
+    parser = argparse.ArgumentParser(
+            prog='p2c',
+            description='python to C code generator',
+            epilog='Example: python main.py example.py -o example.c')
+
+    parser.add_argument('python_file', help='Path to the Python file to convert')
+    parser.add_argument('-o', '--output', help='Output C file path')
+
+    args = parser.parse_args()
+    python_file_path = args.python_file
+    output_file_path = args.output
+
     try:
         with open(python_file_path, "r") as f:
             source_code = f.read()
         tree = ast.parse(source_code)
-        print(ast.dump(tree, indent=2))
+        generator = GeneratorC()
+        generator.visit(tree)
+        generated_c_code = generator.get()
+
+        if output_file_path is not None:
+            try:
+                with open(output_file_path, "w") as f:
+                    f.write(generated_c_code)
+            except FileNotFoundError:
+                print(f"Output file path not found: {output_file_path}")
+                sys.exit(1)
+            except Exception as e:
+                print(f"Error writing to {output_file_path}: {e}")
+                sys.exit(1)
+        else:
+            print(generated_c_code)
+
     except FileNotFoundError:
         print(f"File not found: {python_file_path}")
         sys.exit(1)
