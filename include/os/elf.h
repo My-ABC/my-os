@@ -13,6 +13,7 @@
 #define ELF32_PT_LOAD 1
 #define ELF32_PF_X 1
 #define ELF32_PF_W 2
+#define ELF32_PF_R 4
 
 struct elf32_header {
     uint8_t  ident[ELF32_IDENT_SIZE];
