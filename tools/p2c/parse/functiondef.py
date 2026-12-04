@@ -17,5 +17,5 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorC') -> None:
     gen.writer.writeln(f'{ret} {node.name}(void) {{')
     with gen.writer.indent():
         for stmt in node.body:
-            gen.visit(stmt)
+            gen.stmt(stmt)
     gen.writer.writeln('}')
