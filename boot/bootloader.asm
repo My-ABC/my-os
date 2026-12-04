@@ -528,9 +528,18 @@ fail:
 ;
 ; check_a20：哨兵回绕测试——[0] 写 0xAA，0xFFFF:0x0010（线性 0x100000）
 ; 写 0x5A。A20 关时 1MB 别名到 0，[0] 变 0x5A；A20 开则 [0] 保持 0xAA。
-; 返回 CF=1 表示 A20 已开启；返回时 DS=0。
+; 两个测试位置的原始字节先保存、判定后无条件恢复（A20 关时二者别名，
+; cl 与 bl 同值，恢复顺序无关）。返回 CF=1 表示 A20 已开启；返回时
+; DS=0，bl/cl/dh 被破坏（调用方不得依赖）。
 check_a20:
-    mov ax, 0
+    xor ax, ax
+    mov ds, ax
+    mov bl, [0x0000]            ; 原始 IVT 首字节
+    mov ax, 0xFFFF
+    mov ds, ax
+    mov si, 0x0010
+    mov cl, [si]                ; 原始 0x100000 字节（A20 关时=bl 同值）
+    xor ax, ax
     mov ds, ax
     mov byte [0x0000], 0xAA
     mov ax, 0xFFFF
@@ -541,10 +550,24 @@ check_a20:
     mov ds, ax
     cmp byte [0x0000], 0x5A
     jne .on
-    clc
-    ret
+    xor dh, dh                  ; dh=0 → A20 关
+    jmp .restore
 .on:
+    mov dh, 1                   ; dh=1 → A20 开
+.restore:
+    mov [0x0000], bl            ; 恢复 IVT 首字节（ds=0）
+    mov ax, 0xFFFF
+    mov ds, ax
+    mov si, 0x0010
+    mov [si], cl                ; 恢复 0x100000；A20 关时为别名写同值
+    xor ax, ax
+    mov ds, ax
+    test dh, dh
+    jz .no
     stc
+    ret
+.no:
+    clc
     ret
 
 ; a20_kbc：键盘控制器回退。0x64=状态/命令口（bit0 OBF、bit1 IBF），
