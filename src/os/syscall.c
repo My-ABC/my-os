@@ -481,15 +481,27 @@ static int sysfs_resolve_path(struct user_mm *mm, uint32_t user_path,
     return fat32_resolve_path_in(input, out, out_size, mm->fs_cwd);
 }
 
+/* Resolve an already-copied path string against the process cwd.
+ * fs_lock callers must copy the user path BEFORE entering the
+ * critical section: nothing under fs_lock may dereference a user
+ * pointer (an exception there can kill the process mid-operation and
+ * leak the cli state / a stale lock depth). */
+static int sysfs_resolve_copied(struct user_mm *mm, const char *input,
+                                char *out, uint32_t out_size) {
+    if (!fat32_mounted() || mm == 0) return -1;
+    return fat32_resolve_path_in(input, out, out_size, mm->fs_cwd);
+}
+
 static int sysfs_fd_index(struct user_fs_fd *fds, uint32_t fd) {
     return fd < SYSFS_MAX_FDS && fds[fd].used != 0U ? (int)fd : -1;
 }
 
-static int sysfs_fopen(struct user_mm *mm, uint32_t user_path,
+/* `path` must already be resolved to an absolute normalized path —
+ * resolution (including the user-string copy) happens before
+ * fs_lock_enter in sys_fs_dispatch. */
+static int sysfs_fopen(struct user_mm *mm, const char *path,
                        uint32_t mode) {
-    if (mm == 0 || mode > SYSFS_O_RDWR) return -1;
-    char path[SYSFS_PATH_MAX];
-    if (sysfs_resolve_path(mm, user_path, path, sizeof(path)) != 0) return -1;
+    if (mm == 0 || path == 0 || mode > SYSFS_O_RDWR) return -1;
 
     uint32_t size = 0U;
     int is_dir = 0;
@@ -519,8 +531,13 @@ void sysfs_close_all(struct user_mm *mm) {
     }
 }
 
-static int sysfs_fread(struct user_fs_fd *fd, uint32_t buf, uint32_t size) {
-    if (!sys_user_buffer_ok(buf, size, 1)) return -1;
+/* Locked half of FS_READ: slurp the file into a kernel buffer and
+ * compute the chunk. Returns 1 with a kmalloc'd buffer in *kbuf_out
+ * (caller frees after copying to user), 0 on EOF/empty, -1 on error. */
+static int sysfs_fread_locked(struct user_fs_fd *fd, uint32_t size,
+                              uint8_t **kbuf_out, uint32_t *chunk_out) {
+    *kbuf_out = 0;
+    *chunk_out = 0;
     if (size == 0U) return 0;
 
     uint8_t *kbuf = (uint8_t *)kmalloc(FAT32_MAX_FILE_SIZE);
@@ -537,17 +554,32 @@ static int sysfs_fread(struct user_fs_fd *fd, uint32_t buf, uint32_t size) {
     }
     uint32_t chunk = size;
     if (chunk > file_size - fd->offset) chunk = file_size - fd->offset;
-    memcpy((void *)buf, kbuf + fd->offset, chunk);
     fd->offset += chunk;
-    kfree(kbuf);
-    return (int)chunk;
+    *kbuf_out = kbuf;
+    *chunk_out = chunk;
+    return 1;
 }
 
-static int sysfs_fwrite(struct user_fs_fd *fd, uint32_t buf, uint32_t size) {
-    if (fd->mode != SYSFS_O_RDWR) return -1;
-    if (!sys_user_buffer_ok(buf, size, 0)) return -1;
+/* Unlocked half of FS_WRITE: validate and copy the user buffer into
+ * a kernel staging buffer. Returns the kmalloc'd buffer, or 0. */
+static uint8_t *sysfs_fwrite_stage(struct user_fs_fd *fd, uint32_t buf,
+                                   uint32_t size) {
+    if (fd->mode != SYSFS_O_RDWR) return 0;
+    if (!sys_user_buffer_ok(buf, size, 0)) return 0;
+    if (size == 0U) return (uint8_t *)1;
+    if ((uint64_t)fd->offset + size > FAT32_MAX_FILE_SIZE) return 0;
+
+    uint8_t *ubuf = (uint8_t *)kmalloc(size);
+    if (ubuf == 0) return 0;
+    memcpy(ubuf, (const void *)buf, size);
+    return ubuf;
+}
+
+/* Locked half of FS_WRITE: merge the staged bytes into the file.
+ * `ubuf` is kernel memory (or the (uint8_t*)1 empty marker). */
+static int sysfs_fwrite_commit(struct user_fs_fd *fd, const uint8_t *ubuf,
+                               uint32_t size) {
     if (size == 0U) return 0;
-    if ((uint64_t)fd->offset + size > FAT32_MAX_FILE_SIZE) return -1;
 
     uint32_t old_size = 0U;
     int is_dir = 0;
@@ -566,7 +598,7 @@ static int sysfs_fwrite(struct user_fs_fd *fd, uint32_t buf, uint32_t size) {
             return -1;
         }
     }
-    memcpy(kbuf + fd->offset, (const void *)buf, size);
+    memcpy(kbuf + fd->offset, ubuf, size);
     if (fat32_write_file(fd->path, kbuf, needed) != 0) {
         kfree(kbuf);
         return -1;
@@ -972,138 +1004,236 @@ uint32_t syscall_handler(struct irq_frame *frame) {
     }
 }
 
-#define FS_RET(x) do { result = (uint32_t)(x); goto sys_fs_done; } while (0)
-
-/* SYS_FS dispatch runs under the FS lock: the per-process fd table
- * and cwd (in user_mm), the readdir callback context, g_cwd and the
- * FAT32 scratch buffers are all shared globals that a
- * timer-preempted process could otherwise clobber mid-operation. */
+/* SYS_FS dispatch. fs_lock is taken per-operation around the FAT32
+ * calls only — NEVER across a user-memory access. The cli critical
+ * section protects the FAT32 scratch globals (g_sector/g_cluster/
+ * g_fs) and keeps multi-call ops (fwrite's read-modify-write, chdir's
+ * verify) atomic, but cli also masks exceptions' IRQ siblings: an
+ * exception that kills the process while the lock is held would leak
+ * IF=0 and a stale depth system-wide. User pointers are therefore
+ * copied/validated BEFORE fs_lock_enter and results copied back AFTER
+ * fs_lock_leave; inside the lock only kernel memory is dereferenced
+ * (sys_user_buffer_ok is a pure page-table walk and may run either
+ * side). */
 static uint32_t sys_fs_dispatch(uint32_t op, uint32_t a1, uint32_t a2,
                                 uint32_t a3) {
-    uint32_t result = (uint32_t)-1;
     struct user_mm *mm = ring3_current_mm();
-    fs_lock_enter();
+    int rc;
     switch (op) {
-        case FS_OPEN:
-            FS_RET((uint32_t)sysfs_fopen(mm, a1, a2));
+        case FS_OPEN: {
+            char input[SYSFS_PATH_MAX];
+            if (sys_copy_user_string(a1, input, sizeof(input)) < 0) {
+                return (uint32_t)-1;
+            }
+            char path[SYSFS_PATH_MAX];
+            fs_lock_enter();
+            rc = sysfs_resolve_copied(mm, input, path, sizeof(path));
+            if (rc == 0) rc = sysfs_fopen(mm, path, a2);
+            fs_lock_leave();
+            return (uint32_t)rc;
+        }
         case FS_CLOSE: {
-            if (mm == 0) FS_RET((uint32_t)-1);
+            /* Pure mm state — no FAT32 call, no lock needed. */
+            if (mm == 0) return (uint32_t)-1;
             int index = sysfs_fd_index(mm->fs_fds, a1);
-            if (index < 0) FS_RET((uint32_t)-1);
+            if (index < 0) return (uint32_t)-1;
             memset(&mm->fs_fds[index], 0, sizeof(mm->fs_fds[index]));
-            FS_RET(0);
+            return 0;
         }
         case FS_READ: {
-            if (mm == 0) FS_RET((uint32_t)-1);
+            if (mm == 0) return (uint32_t)-1;
             int index = sysfs_fd_index(mm->fs_fds, a1);
-            if (index < 0) FS_RET((uint32_t)-1);
-            FS_RET((uint32_t)sysfs_fread(&mm->fs_fds[index], a2, a3));
+            if (index < 0 || !sys_user_buffer_ok(a2, a3, 1)) {
+                return (uint32_t)-1;
+            }
+            uint8_t *kbuf = 0;
+            uint32_t chunk = 0;
+            fs_lock_enter();
+            rc = sysfs_fread_locked(&mm->fs_fds[index], a3,
+                                    &kbuf, &chunk);
+            fs_lock_leave();
+            if (rc < 0) return (uint32_t)-1;
+            if (rc == 0) return 0;
+            memcpy((void *)a2, kbuf, chunk);
+            kfree(kbuf);
+            return chunk;
         }
         case FS_WRITE: {
-            if (mm == 0) FS_RET((uint32_t)-1);
+            if (mm == 0) return (uint32_t)-1;
             int index = sysfs_fd_index(mm->fs_fds, a1);
-            if (index < 0) FS_RET((uint32_t)-1);
-            FS_RET((uint32_t)sysfs_fwrite(&mm->fs_fds[index], a2, a3));
+            if (index < 0) return (uint32_t)-1;
+            if (mm->fs_fds[index].mode != SYSFS_O_RDWR) {
+                return (uint32_t)-1;
+            }
+            if (a3 == 0U) return 0;
+            uint8_t *ubuf =
+                sysfs_fwrite_stage(&mm->fs_fds[index], a2, a3);
+            if (ubuf == 0) return (uint32_t)-1;
+            fs_lock_enter();
+            rc = sysfs_fwrite_commit(&mm->fs_fds[index], ubuf, a3);
+            fs_lock_leave();
+            if (ubuf != (uint8_t *)1) kfree(ubuf);
+            return rc < 0 ? (uint32_t)-1 : (uint32_t)rc;
         }
         case FS_UNLINK: {
-            char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
-                FS_RET((uint32_t)-1);
+            char input[SYSFS_PATH_MAX];
+            if (sys_copy_user_string(a1, input, sizeof(input)) < 0) {
+                return (uint32_t)-1;
             }
-            FS_RET(fat32_delete_file(path) == 0 ? 0U : (uint32_t)-1);
+            char path[SYSFS_PATH_MAX];
+            fs_lock_enter();
+            rc = sysfs_resolve_copied(mm, input, path, sizeof(path));
+            if (rc == 0) {
+                rc = fat32_delete_file(path) == 0 ? 0 : -1;
+            }
+            fs_lock_leave();
+            return rc == 0 ? 0U : (uint32_t)-1;
         }
         case FS_MKDIR: {
-            char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
-                FS_RET((uint32_t)-1);
+            char input[SYSFS_PATH_MAX];
+            if (sys_copy_user_string(a1, input, sizeof(input)) < 0) {
+                return (uint32_t)-1;
             }
-            FS_RET(fat32_make_directory(path) == 0 ? 0U : (uint32_t)-1);
+            char path[SYSFS_PATH_MAX];
+            fs_lock_enter();
+            rc = sysfs_resolve_copied(mm, input, path, sizeof(path));
+            if (rc == 0) {
+                rc = fat32_make_directory(path) == 0 ? 0 : -1;
+            }
+            fs_lock_leave();
+            return rc == 0 ? 0U : (uint32_t)-1;
         }
         case FS_RMDIR: {
-            char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
-                FS_RET((uint32_t)-1);
+            char input[SYSFS_PATH_MAX];
+            if (sys_copy_user_string(a1, input, sizeof(input)) < 0) {
+                return (uint32_t)-1;
             }
-            FS_RET(fat32_remove_directory(path) == 0 ? 0U : (uint32_t)-1);
+            char path[SYSFS_PATH_MAX];
+            fs_lock_enter();
+            rc = sysfs_resolve_copied(mm, input, path, sizeof(path));
+            if (rc == 0) {
+                rc = fat32_remove_directory(path) == 0 ? 0 : -1;
+            }
+            fs_lock_leave();
+            return rc == 0 ? 0U : (uint32_t)-1;
         }
         case FS_STAT: {
-            char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
-                FS_RET((uint32_t)-1);
+            char input[SYSFS_PATH_MAX];
+            if (sys_copy_user_string(a1, input, sizeof(input)) < 0) {
+                return (uint32_t)-1;
             }
+            char path[SYSFS_PATH_MAX];
             uint32_t size = 0U;
             int is_dir = 0;
-            if (fat32_stat(path, &size, &is_dir) != 0) FS_RET((uint32_t)-1);
-            FS_RET(is_dir != 0 ? (uint32_t)-2 : size);
-        }
-        case FS_GETCWD: {
-            if (mm == 0 || !sys_user_buffer_ok(a1, a2, 1)) {
-                FS_RET((uint32_t)-1);
-            }
-            uint32_t length = strlen(mm->fs_cwd);
-            if (length + 1U > a2) {
-                FS_RET((uint32_t)-1);
-            }
-            memcpy((void *)a1, mm->fs_cwd, length + 1U);
-            FS_RET(length);
-        }
-        case FS_CHDIR: {
-            char path[SYSFS_PATH_MAX];
-            if (mm == 0 ||
-                sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0 ||
-                fat32_list_directory(path, 0) != 0) {
-                FS_RET((uint32_t)-1);
-            }
-            /* `path` is the resolved absolute normalized form; store it
-             * as this process's cwd (bounded by USER_FS_PATH_MAX). */
-            uint32_t length = strlen(path);
-            if (length + 1U > sizeof(mm->fs_cwd)) {
-                FS_RET((uint32_t)-1);
-            }
-            memcpy(mm->fs_cwd, path, length + 1U);
-            FS_RET(0);
-        }
-        case FS_RENAME: {
-            char old_path[SYSFS_PATH_MAX];
-            char new_path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(mm, a1, old_path, sizeof(old_path)) != 0 ||
-                sysfs_resolve_path(mm, a2, new_path, sizeof(new_path)) != 0) {
-                FS_RET((uint32_t)-1);
-            }
-            FS_RET(fat32_move(old_path, new_path) == 0 ? 0U : (uint32_t)-1);
-        }
-        case FS_READDIR: {
-            if (!sys_user_buffer_ok(a2, a3, 1)) FS_RET((uint32_t)-1);
-            char path[SYSFS_PATH_MAX];
-            if (sysfs_resolve_path(mm, a1, path, sizeof(path)) != 0) {
-                FS_RET((uint32_t)-1);
-            }
-            sysfs_readdir_ctx.buf = (char *)kmalloc(4096);
-            if (sysfs_readdir_ctx.buf == 0) FS_RET((uint32_t)-1);
-            sysfs_readdir_ctx.len = 0;
-            sysfs_readdir_ctx.cap = 4096;
-            int rc = fat32_list_directory(path, sysfs_readdir_cb);
-            if (rc == 0) {
-                uint32_t copy = sysfs_readdir_ctx.len < a3
-                                ? sysfs_readdir_ctx.len : a3;
-                if (copy > 0) {
-                    memcpy((void *)a2, sysfs_readdir_ctx.buf,
-                           copy);
-                }
-                rc = (int)copy;
-            } else {
+            fs_lock_enter();
+            rc = sysfs_resolve_copied(mm, input, path, sizeof(path));
+            if (rc == 0 &&
+                fat32_stat(path, &size, &is_dir) != 0) {
                 rc = -1;
             }
-            kfree(sysfs_readdir_ctx.buf);
-            FS_RET(rc < 0 ? (uint32_t)-1 : (uint32_t)rc);
+            fs_lock_leave();
+            if (rc != 0) return (uint32_t)-1;
+            return is_dir != 0 ? (uint32_t)-2 : size;
+        }
+        case FS_GETCWD: {
+            /* mm->fs_cwd is per-process kernel state — no FAT32 call
+             * and no shared globals, so no lock is needed at all. */
+            if (mm == 0 || !sys_user_buffer_ok(a1, a2, 1)) {
+                return (uint32_t)-1;
+            }
+            uint32_t length = strlen(mm->fs_cwd);
+            if (length + 1U > a2) return (uint32_t)-1;
+            memcpy((void *)a1, mm->fs_cwd, length + 1U);
+            return length;
+        }
+        case FS_CHDIR: {
+            char input[SYSFS_PATH_MAX];
+            if (sys_copy_user_string(a1, input, sizeof(input)) < 0 ||
+                mm == 0) {
+                return (uint32_t)-1;
+            }
+            char path[SYSFS_PATH_MAX];
+            fs_lock_enter();
+            rc = sysfs_resolve_copied(mm, input, path, sizeof(path));
+            if (rc == 0 && fat32_list_directory(path, 0) != 0) {
+                rc = -1;
+            }
+            if (rc == 0) {
+                /* `path` is the resolved absolute normalized form;
+                 * store it as this process's cwd. */
+                uint32_t length = strlen(path);
+                if (length + 1U > sizeof(mm->fs_cwd)) {
+                    rc = -1;
+                } else {
+                    memcpy(mm->fs_cwd, path, length + 1U);
+                }
+            }
+            fs_lock_leave();
+            return rc == 0 ? 0U : (uint32_t)-1;
+        }
+        case FS_RENAME: {
+            char in_old[SYSFS_PATH_MAX];
+            char in_new[SYSFS_PATH_MAX];
+            if (sys_copy_user_string(a1, in_old, sizeof(in_old)) < 0 ||
+                sys_copy_user_string(a2, in_new, sizeof(in_new)) < 0) {
+                return (uint32_t)-1;
+            }
+            char old_path[SYSFS_PATH_MAX];
+            char new_path[SYSFS_PATH_MAX];
+            fs_lock_enter();
+            rc = sysfs_resolve_copied(mm, in_old, old_path,
+                                      sizeof(old_path));
+            if (rc == 0) {
+                rc = sysfs_resolve_copied(mm, in_new, new_path,
+                                          sizeof(new_path));
+            }
+            if (rc == 0) {
+                rc = fat32_move(old_path, new_path) == 0 ? 0 : -1;
+            }
+            fs_lock_leave();
+            return rc == 0 ? 0U : (uint32_t)-1;
+        }
+        case FS_READDIR: {
+            char input[SYSFS_PATH_MAX];
+            if (sys_copy_user_string(a1, input, sizeof(input)) < 0 ||
+                !sys_user_buffer_ok(a2, a3, 1)) {
+                return (uint32_t)-1;
+            }
+            char path[SYSFS_PATH_MAX];
+            char *kbuf = 0;
+            uint32_t dlen = 0;
+            fs_lock_enter();
+            rc = sysfs_resolve_copied(mm, input, path, sizeof(path));
+            if (rc == 0) {
+                kbuf = (char *)kmalloc(4096);
+                if (kbuf == 0) {
+                    rc = -1;
+                } else {
+                    sysfs_readdir_ctx.buf = kbuf;
+                    sysfs_readdir_ctx.len = 0;
+                    sysfs_readdir_ctx.cap = 4096;
+                    rc = fat32_list_directory(path, sysfs_readdir_cb);
+                    dlen = sysfs_readdir_ctx.len;
+                }
+            }
+            fs_lock_leave();
+            /* kbuf/dlen were captured under the lock: sysfs_readdir_ctx
+             * is shared global state another process may reuse as soon
+             * as interrupts are back on. */
+            if (rc != 0) {
+                if (kbuf != 0) kfree(kbuf);
+                return (uint32_t)-1;
+            }
+            uint32_t copy = dlen < a3 ? dlen : a3;
+            if (copy > 0) {
+                memcpy((void *)a2, kbuf, copy);
+            }
+            kfree(kbuf);
+            return copy;
         }
         default:
-            FS_RET((uint32_t)-1);
-
-}
-sys_fs_done:
-    fs_lock_leave();
-    return result;
+            return (uint32_t)-1;
+    }
 }
 
 uint32_t sys_call(uint32_t klass, uint32_t op,
