@@ -69,9 +69,11 @@ GRUB 据此把内核加载到物理 1 MiB 并跳转到 `start`，`%ebx` 为 Mult
 `make boot-img` 生成 `build/boot.img` 原始硬盘镜像，用
 `qemu-system-i386 -drive file=build/boot.img,format=raw,if=ide` 引导：
 
-- 扇区 0：stage-1 MBR（串口初始化、port 0x92 开 A20、CHS 读扇区 1–3
+- 扇区 0：stage-1 MBR（串口初始化、CHS 读扇区 1–3
   到 `0x7E00`）。BIOS 给的盘号 `DL` 存入 `0x510`，int13 一律不硬编码。
-- 扇区 1–3：stage-2——E820 内存图转成 Multiboot mmap 格式放 `0x9800`，
+- 扇区 1–3：stage-2——先开 A20（fast gate `0x92`，哨兵回绕测试验证，
+  失败回退键盘控制器 `0x64`/`0x60`），再做 E820 内存图转 Multiboot
+  mmap 格式放 `0x9800`，
   Multiboot info 放 `0xA000`（flags `0x41`），EDD 检查（`AH=41h`），
   然后从 **LBA 2048** 读内核。
 - 文件偏移 2044（物理 `0x83FC`）：内核字节数，由 Makefile patch。
@@ -86,8 +88,8 @@ int13 EDD 的 DAP 缓冲区是 16:16 `seg:off`，线性地址上限约
 `0x10000` 的 bounce buffer，再由 `pm_copy` 短暂进入保护模式用
 `rep movsd` 拷到高位（实模式段上限 64 KiB，实模式下 32 位
 `rep movsb` 会触发段界限异常）。串口输出为详细文本：`[s1]`
-stage-1 各行（COM1、A20、盘号、
-stage-2 CHS 读取），`[s2]` stage-2 各行（E820 区域数、mmap 项数、
+stage-1 各行（COM1、盘号、
+stage-2 CHS 读取），`[s2]` stage-2 各行（A20、E820 区域数、mmap 项数、
 EDD 检查、内核字节/扇区数、
 加载与保护模式交接）。失败时打印描述性 `[s1]`/`[s2]`/`[boot] FAILED`
 后挂起。交接约定

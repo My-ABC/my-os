@@ -62,28 +62,6 @@ normalized:
     mov si, msg_s1_ok
     call puts
 
-    ; A20
-    in al, 0x92
-    or al, 0x02
-    and al, 0xFE
-    out 0x92, al
-
-    ; 验证 A20：先把 [0] 写成哨兵值，排除 IVT 首字节恰好为 0x5A 的误判
-    mov ax, 0
-    mov ds, ax
-    mov byte [0x0000], 0xAA
-    mov ax, 0xFFFF
-    mov ds, ax
-    mov si, 0x0010
-    mov byte [si], 0x5A
-    xor ax, ax
-    mov ds, ax
-    cmp byte [0x0000], 0x5A
-    je .a20_off
-
-    mov si, msg_a20
-    call puts
-
     ; 保存盘号并打印
     mov si, msg_drive
     call puts
@@ -116,11 +94,6 @@ normalized:
     xor ax, ax
     mov ds, ax
     mov si, msg_fail
-    call puts
-    jmp .hang
-
-.a20_off:
-    mov si, msg_a20_bad
     call puts
     jmp .hang
 
@@ -228,8 +201,6 @@ putdec:                         ; eax -> 十进制（无前导零）
 ; 本区所有字符串必须在偏移 446 之前结束——下方 %if 断言强制。
 ; msg_ld2_ok 定义在 stage2 字符串区（打印时 stage2 已加载，物理地址有效）。
 msg_s1_ok:   db "[s1] COM1 ok", 13, 10, 0
-msg_a20:     db "[s1] A20 on", 13, 10, 0
-msg_a20_bad: db "[s1] A20 off", 13, 10, 0
 msg_drive:   db "[s1] DL=", 0
 msg_ld2:     db "[s1] CHS LBA1-3", 13, 10, 0
 msg_fail:    db "[boot] FAILED", 13, 10, 0
@@ -260,6 +231,25 @@ stage2:
     mov ds, ax
     mov es, ax
     mov si, msg_s2
+    call puts
+
+    ; A20：先试 fast gate（port 0x92），验证失败回退键盘控制器
+    ; （0x64/0x60 读写输出口 bit1）。此时尚未访问 >1MB，CHS/E820/EDD
+    ; 都用 <1MB 缓冲，A20 必须在内核拷贝到 0x100000 前完成。
+    in al, 0x92
+    or al, 0x02
+    and al, 0xFE
+    out 0x92, al
+    call check_a20
+    jc .a20_on
+    call a20_kbc
+    call check_a20
+    jc .a20_on
+    mov si, msg_a20_bad
+    call puts
+    jmp fail
+.a20_on:
+    mov si, msg_a20
     call puts
 
     ; E820：BIOS 中断 15h EAX=0xE820 收集物理内存图
@@ -534,6 +524,78 @@ fail:
     hlt
     jmp .hang32
 
+; ================= A20 例程（stage2 使用）=================
+;
+; check_a20：哨兵回绕测试——[0] 写 0xAA，0xFFFF:0x0010（线性 0x100000）
+; 写 0x5A。A20 关时 1MB 别名到 0，[0] 变 0x5A；A20 开则 [0] 保持 0xAA。
+; 返回 CF=1 表示 A20 已开启；返回时 DS=0。
+check_a20:
+    mov ax, 0
+    mov ds, ax
+    mov byte [0x0000], 0xAA
+    mov ax, 0xFFFF
+    mov ds, ax
+    mov si, 0x0010
+    mov byte [si], 0x5A
+    xor ax, ax
+    mov ds, ax
+    cmp byte [0x0000], 0x5A
+    jne .on
+    clc
+    ret
+.on:
+    stc
+    ret
+
+; a20_kbc：键盘控制器回退。0x64=状态/命令口（bit0 OBF、bit1 IBF），
+; 0x60=数据口。流程：等 IBF 清→发 0xD0 读输出口→等 OBF 置→读值|bit1
+; →等 IBF 清→发 0xD1 写输出口→等 IBF 清→写回新值。
+; 新值暂存 ah：后续 in/test 只动 al，ah 不受影响。任一步超时直接
+; ret，由随后的 check_a20 判定成败。
+a20_kbc:
+    mov cx, 0xFFFF
+.k1:                            ; 等 IBF(bit1) 清零
+    in al, 0x64
+    test al, 0x02
+    jz .k1d
+    loop .k1
+    ret
+.k1d:
+    mov al, 0xD0                ; 读控制器输出端口
+    out 0x64, al
+    mov cx, 0xFFFF
+.k2:                            ; 等 OBF(bit0) 置位
+    in al, 0x64
+    test al, 0x01
+    jnz .k2d
+    loop .k2
+    ret
+.k2d:
+    in al, 0x60                 ; 当前输出端口值
+    or al, 0x02                 ; A20 = bit1
+    mov ah, al                  ; 暂存待写回值
+    mov cx, 0xFFFF
+.k3:                            ; 等 IBF 清零
+    in al, 0x64
+    test al, 0x02
+    jz .k3d
+    loop .k3
+    ret
+.k3d:
+    mov al, 0xD1                ; 写控制器输出端口
+    out 0x64, al
+    mov cx, 0xFFFF
+.k4:                            ; 等 IBF 清零
+    in al, 0x64
+    test al, 0x02
+    jz .k4d
+    loop .k4
+    ret
+.k4d:
+    mov al, ah
+    out 0x60, al
+    ret
+
 BITS 32
 pm_entry:
     mov ax, 0x10
@@ -575,6 +637,8 @@ gdt_desc:
 ;   msg_ld2_ok 也在此——stage1 在 stage2 加载完成后才打印它）
 msg_s2:      db "[s2] stage2 start", 13, 10, 0
 msg_ld2_ok:  db "[s1] stage2 ok", 13, 10, 0
+msg_a20:     db "[s2] A20 on", 13, 10, 0
+msg_a20_bad: db "[s2] A20 off", 13, 10, 0
 msg_e820:    db "[s2] E820 memory regions: ", 0
 msg_mb:      db "[s2] mmap entries: ", 0
 msg_mb2:     db " info@0xA000 mmap@0x9800", 13, 10, 0

@@ -77,10 +77,13 @@ loops.
 `make boot-img` builds `build/boot.img`, a raw hard-disk image booted
 with `qemu-system-i386 -drive file=build/boot.img,format=raw,if=ide`:
 
-- Sector 0: stage-1 MBR (serial init, A20 via port 0x92, CHS read of
+- Sector 0: stage-1 MBR (serial init, CHS read of
   sectors 1–3 to `0x7E00`). The BIOS drive letter in `DL` is saved to
   `0x510` — int13 calls never hardcode a drive number.
-- Sectors 1–3: stage-2 — E820 memory map converted to Multiboot mmap
+- Sectors 1–3: stage-2 — A20 enable (fast gate port `0x92`, verified by
+  a wrap-around sentinel test; falls back to the keyboard controller
+  ports `0x64`/`0x60` if verification fails), E820 memory map converted
+  to Multiboot mmap
   format at `0x9800`, Multiboot info at `0xA000` (flags `0x41`), EDD
   check (`AH=41h`), then the kernel is read from **LBA 2048**.
 - File offset 2044 (phys `0x83FC`): kernel size in bytes, patched by
@@ -99,8 +102,8 @@ Stage-2 reads ≤127-sector chunks into a bounce buffer at `0x10000` and
 copies each chunk up with `rep movsd` inside a brief protected-mode
 excursion (`pm_copy`): real-mode segments are limited to 64 KiB, so a
 32-bit `rep movsb` in real mode would fault on the segment limit. Serial
-output is verbose: `[s1]` stage-1 lines (COM1, A20, drive
-letter, stage-2 CHS read), `[s2]` stage-2 lines (E820 region
+output is verbose: `[s1]` stage-1 lines (COM1, drive
+letter, stage-2 CHS read), `[s2]` stage-2 lines (A20, E820 region
 count, mmap entries, EDD check, kernel byte/sector counts,
 load/PM handoff). Failures print a
 descriptive `[s1]`/`[s2]`/`[boot] FAILED` line and halt. The handoff contract is `eax=0x2BADB002`,
