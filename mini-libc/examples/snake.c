@@ -146,6 +146,9 @@ int main(void) {
     sx[0] = W / 2; sy[0] = H / 2;
     sx[1] = sx[0] - 1; sy[1] = sy[0];
     sx[2] = sx[0] - 2; sy[2] = sy[0];
+
+    con_clear();
+
     place_food();
     memset(prev, 0, sizeof(prev));   /* 强制首帧全量绘制 */
     build_frame();
