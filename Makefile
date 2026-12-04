@@ -164,6 +164,14 @@ test-qemu-highmem:
 test-libmyc: build
 	python3 test/mini-libc/run_tests.py --qemu "$(QEMU)" --kernel "$(KERNEL)" --cc "$(CC)"
 
+# p2c 转译器：Python 子语法 -> C
+# 用法: make p2c IN=tools/p2c/example/test.py [OUT=build/test.c]
+# 不给 OUT 时输出到 stdout
+P2C ?= python3 tools/p2c/main.py
+p2c:
+	@test -n "$(IN)" || { echo "usage: make p2c IN=<input.py> [OUT=<output.c>]"; exit 1; }
+	$(P2C) $(IN) $(if $(OUT),-o $(OUT),)
+
 # 编译 C 文件
 $(BUILD_DIR)/%.o: src/%.c
 	mkdir -p $(dir $@)
@@ -325,4 +333,4 @@ clean:
 	rm -rf build $(KERNEL) $(ISO) test/__pycache__ \
 		test/python/__pycache__ test/integration/__pycache__
 
-.PHONY: build libmyc shell3 examples test test-qemu test-qemu-highmem test-libmyc disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean
+.PHONY: build libmyc shell3 examples test test-qemu test-qemu-highmem test-libmyc p2c disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean
