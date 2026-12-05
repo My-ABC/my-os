@@ -35,6 +35,7 @@ struct ring3_process {
     char *gets_buf;                 /* mid-line IO_READ park: user buf */
     uint32_t gets_pos;              /* chars consumed before the yield */
     uint32_t echo;                  /* IO_READ line echo (0 = vim-like raw) */
+    uint32_t screen_preserve;       /* 0 = restore vt snapshot on exit */
     struct irq_frame *frame;
 };
 
@@ -63,6 +64,12 @@ static void ring3_foreground_release(struct ring3_process *process) {
     uint32_t parent = process->parent_pid;
     if (foreground_pid[vt] != pid) return;
     foreground_pid[vt] = 0U;
+    /* preserve==0: the exiting foreground process asked for its
+     * screen to be rolled back — restore the pre-takeover snapshot
+     * now that it no longer owns the display. */
+    if (process->screen_preserve == 0U) {
+        vt_screen_restore((int)vt);
+    }
     if (parent == 0U) return;
     for (uint32_t i = 0; i < RING3_PROCESS_COUNT; ++i) {
         if (processes[i].pid == parent && processes[i].vt == vt &&
@@ -281,6 +288,7 @@ static int ring3_schedule_internal(void (*func)(void),
     processes[i].gets_buf = 0;
     processes[i].gets_pos = 0U;
     processes[i].echo = 1U;
+    processes[i].screen_preserve = 1U;
     processes[i].frame = frame;
     if (foreground) foreground_pid[processes[i].vt] = processes[i].pid;
 
@@ -432,6 +440,16 @@ uint32_t ring3_get_echo(void) {
 void ring3_set_echo(uint32_t on) {
     if (current_process < 0) return;
     processes[(uint32_t)current_process].echo = on ? 1U : 0U;
+}
+
+uint32_t ring3_get_screen_preserve(void) {
+    if (current_process < 0) return 1U;
+    return processes[(uint32_t)current_process].screen_preserve;
+}
+
+void ring3_set_screen_preserve(uint32_t on) {
+    if (current_process < 0) return;
+    processes[(uint32_t)current_process].screen_preserve = on ? 1U : 0U;
 }
 
 /* Mid-line IO_READ resume state, stored per process slot: a yield

@@ -58,3 +58,13 @@ int con_restore_screen(void) {
 int con_echo(int on) {
     return syscall2(SYS_IO, IO_ECHO_SET, (uint32_t)on, 0U) == 0 ? 0 : -1;
 }
+
+/* Screen-preserve flag for this process. on=1 (default): on exit the
+ * final frame stays on the vt — normal for printf-style programs.
+ * on=0: the kernel restores the screen snapshot taken when the
+ * process took the foreground, rolling the display back for
+ * fullscreen apps (games, editors). */
+int con_screen_preserve(int on) {
+    return syscall2(SYS_IO, IO_SCREEN_PRESERVE, (uint32_t)on, 0U) == 0
+               ? 0 : -1;
+}

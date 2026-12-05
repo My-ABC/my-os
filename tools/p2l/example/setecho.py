@@ -1,6 +1,6 @@
 import t, c
-import console
-import stdio
+import console # type: ignore
+import stdio # type: ignore
 
 def main() -> t.CInt32:
     x: t.CInt32

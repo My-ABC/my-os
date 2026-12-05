@@ -41,4 +41,10 @@ int con_restore_screen(void);
  * Per-process flag, defaults to on. Returns 0 or <0. */
 int con_echo(int on);
 
+/* screen-preserve flag for this process. on=1 (default): the final
+ * frame stays visible after exit — right for printf-style programs.
+ * on=0: the kernel restores the pre-takeover screen snapshot on
+ * exit — right for fullscreen apps (games, editors). */
+int con_screen_preserve(int on);
+
 #endif /* _MINI_LIBC_CONSOLE_H */

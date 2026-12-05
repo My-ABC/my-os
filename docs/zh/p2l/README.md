@@ -40,7 +40,9 @@ IR 没有 `#include`——未知被调函数自动声明为
 - `with c.scope():` — 透明块（IR 层面无块作用域）
 
 库函数就是普通的 `mod.fn(...)` 调用——例如 `import console` +
-`console.con_echo(0)` 切换 `IO_READ` 行回显（见 mini-libc `console.h`）。
+`console.con_echo(0)` 切换 `IO_READ` 行回显，
+`console.con_screen_preserve(0)` 让内核在退出时恢复接管前的屏幕
+快照（全屏程序用；见 mini-libc `console.h`）。
 
 ## 目录结构
 

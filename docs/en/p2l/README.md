@@ -41,7 +41,9 @@ Pointer helpers from `c.py`:
 - `with c.scope():` — transparent block (no IR-level scope)
 
 Library calls are ordinary `mod.fn(...)` — e.g. `import console` +
-`console.con_echo(0)` toggles `IO_READ` line echo (see mini-libc
+`console.con_echo(0)` toggles `IO_READ` line echo, and
+`console.con_screen_preserve(0)` makes the kernel restore the
+pre-takeover screen snapshot on exit (fullscreen apps; see mini-libc
 `console.h`).
 
 ## Layout

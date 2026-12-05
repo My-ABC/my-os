@@ -24,7 +24,7 @@ Definitions live in `include/os/syscall.h`, implementation in `src/os/syscall.c`
 
 | Class | Name | Sub-operations |
 |-------|------|----------------|
-| 1 | `SYS_IO` | `IO_WRITE`(1), `IO_GETCHAR`(2), `IO_READ`(3), `IO_CLEAR`(4), `IO_CURSOR_GET`(5), `IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10), `IO_SCREEN_SAVE`(11), `IO_SCREEN_RESTORE`(12), `IO_ECHO_SET`(13) |
+| 1 | `SYS_IO` | `IO_WRITE`(1), `IO_GETCHAR`(2), `IO_READ`(3), `IO_CLEAR`(4), `IO_CURSOR_GET`(5), `IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10), `IO_SCREEN_SAVE`(11), `IO_SCREEN_RESTORE`(12), `IO_ECHO_SET`(13), `IO_SCREEN_PRESERVE`(14) |
 | 2 | `SYS_TIME` | `TIME_GET`(1), `TIME_TO`(2), `TIME_SLEEP`(3) |
 | 3 | `SYS_MEMORY` | `MEMORY_MALLOC`(1), `MEMORY_CALLOC`(2), `MEMORY_REALLOC`(3), `MEMORY_FREE`(4) |
 | 4 | `SYS_POWER` | `PWR_SHUTDOWN`(1), `PWR_REBOOT`(2) |
@@ -48,6 +48,7 @@ Definitions live in `include/os/syscall.h`, implementation in `src/os/syscall.c`
 | 11 | `IO_SCREEN_SAVE` | none | 0, -1 on error | Snapshots the caller vt's visible screen (framebuffer pixels under VBE; the 80x25 cell window plus cursor row/col and scroll offset in text mode) into a per-vt kernel buffer. Invoked automatically by the kernel whenever a process is granted the vt foreground (`PROC_EXEC`, `PROC_SET_FG`, `PROC_RUN_USERCODE`); user programs may also call it directly. |
 | 12 | `IO_SCREEN_RESTORE` | none | 0, -1 when no snapshot exists | Writes the saved snapshot back to the vt's display and restores cursor/scroll state. Returns -1 if `IO_SCREEN_SAVE` never ran for this vt. |
 | 13 | `IO_ECHO_SET` | `ecx` = 0/1 | 0 | Sets the caller's per-process `IO_READ` line-echo flag. 0 suppresses `sys_gets`' `putchar` echo (vim-like raw input for `scanf`/`fgets`/`read(0)`); defaults to 1 at process creation. mini-libc exposes it as `con_echo()`. |
+| 14 | `IO_SCREEN_PRESERVE` | `ecx` = 0/1 | 0 | Sets the caller's per-process screen-preserve flag. Default 1: when the process exits while owning its vt foreground, its final frame stays on screen (printf-style programs). 0: `ring3_foreground_release` restores the vt snapshot taken at foreground handoff, rolling the display back — for fullscreen apps (games, editors). mini-libc exposes it as `con_screen_preserve()`. |
 
 ## `SYS_TIME` (2)
 

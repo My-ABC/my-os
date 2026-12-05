@@ -65,7 +65,26 @@ need cursor control or raw key input.
   under VBE, the 80x25 cell window plus cursor and scroll offset in
   text mode — and refreshes it automatically whenever a process is
   granted the vt foreground (`PROC_EXEC`, `PROC_SET_FG`,
-  `PROC_RUN_DEMO`, `PROC_RUN_USERCODE`). A shell therefore only needs
-  `con_restore_screen()` when it regains the console after a
-  foreground child exits or is backgrounded (e.g. via Ctrl+Z), which
-  is exactly what shell3 does.
+  `PROC_RUN_DEMO`, `PROC_RUN_USERCODE`).
+
+## `int con_echo(int on)`
+
+- **Parameters**: `on` — 1 enables echo (default), 0 suppresses it.
+- **Returns**: `0` on success, `<0` on error.
+- **Details**: Wraps `IO_ECHO_SET`. Per-process flag controlling
+  whether `IO_READ` (and therefore `scanf`/`fgets`/`read(0)`)
+  echoes typed characters. 0 gives vim-like raw input for password
+  prompts and game controls.
+
+## `int con_screen_preserve(int on)`
+
+- **Parameters**: `on` — 1 preserves (default), 0 restores.
+- **Returns**: `0` on success, `<0` on error.
+- **Details**: Wraps `IO_SCREEN_PRESERVE`. Per-process flag
+  consulted by the kernel when the process exits while owning its
+  vt foreground. 1 (default) leaves the final frame on screen —
+  right for printf-style programs. 0 makes the kernel restore the
+  vt snapshot taken at foreground handoff — right for fullscreen
+  apps (games, editors) that redraw the whole display. The shell
+  no longer restores screens itself; this flag is the single
+  mechanism.

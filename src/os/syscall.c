@@ -760,6 +760,9 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                      * on entry so mid-line yields keep the new value. */
                     ring3_set_echo(a1);
                     return 0;
+                case IO_SCREEN_PRESERVE:
+                    ring3_set_screen_preserve(a1);
+                    return 0;
                 case IO_SCREEN_SAVE:
                 case IO_SCREEN_RESTORE:
                     /* Snapshot ops are display ownership too: a

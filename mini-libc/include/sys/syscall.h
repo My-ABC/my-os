@@ -28,6 +28,7 @@
 #define IO_SCREEN_SAVE    11
 #define IO_SCREEN_RESTORE 12
 #define IO_ECHO_SET       13
+#define IO_SCREEN_PRESERVE 14
 
 /* SYS_TIME sub-operations */
 #define TIME_GET    1
