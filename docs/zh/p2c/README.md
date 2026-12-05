@@ -7,11 +7,13 @@ p2c 把一个 Python 子集转译成 LLVM IR（LLVM 14 语法，用 `llc-14` 汇
 ## 用法
 
 ```bash
-make p2c IN=tools/p2c/example/test.py OUT=build/test.ll
-/usr/bin/llc-14 -filetype=obj -o build/test.o build/test.ll
+make p2c IN=tools/p2c/example/test.py OUT=build/test.ll      # .py -> .ll
+make p2c-exe IN=tools/p2c/example/test.py OUT=build/test.elf # -> 链接 ELF
 ```
 
-不传 `OUT` 时生成结果输出到 stdout。
+`p2c-exe` 跑完整流水线：p2c → `llc-14` → `ld -m elf_i386`，
+链接 `build/libmyc.a`，入口 `_start`（crt0 调 `main`）。
+不传 `OUT` 时 IR 输出到 stdout / ELF 输出到 `build/p2c.elf`。
 
 ## 子语法
 

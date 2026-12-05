@@ -8,11 +8,13 @@ directly, skipping the C layer entirely.
 ## Usage
 
 ```bash
-make p2c IN=tools/p2c/example/test.py OUT=build/test.ll
-/usr/bin/llc-14 -filetype=obj -o build/test.o build/test.ll
+make p2c IN=tools/p2c/example/test.py OUT=build/test.ll   # .py -> .ll
+make p2c-exe IN=tools/p2c/example/test.py OUT=build/test.elf  # -> linked ELF
 ```
 
-Without `OUT`, generated IR goes to stdout.
+`p2c-exe` runs the full pipeline: p2c → `llc-14` → `ld -m elf_i386`
+linked against `build/libmyc.a` with entry `_start` (crt0 calls `main`).
+Without `OUT`, the IR goes to stdout / the ELF goes to `build/p2c.elf`.
 
 ## Sub-syntax
 
