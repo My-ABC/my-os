@@ -104,12 +104,20 @@ def _neg(v: ir.Value, gen: 'GeneratorLLVM') -> ir.Value:
 
 
 def _binop(node: ast.BinOp, gen: 'GeneratorLLVM') -> ir.Value:
-    assert gen.builder is not None
     name = type(node.op).__name__
+    if name == 'FloorDiv':
+        name = 'Div'   # 与 / 一致走 sdiv（截断语义）
     if name not in BINOPS:
         raise ValueError(f'unsupported binop: {name}')
     l = emit(node.left, gen)
     r = emit(node.right, gen)
+    return _binop_vals(name, l, r, gen)
+
+
+def _binop_vals(name: str, l: ir.Value, r: ir.Value,
+                gen: 'GeneratorLLVM') -> ir.Value:
+    # name 为 BINOPS 键；l/r 已是求值结果（AugAssign 复用此路径）
+    assert gen.builder is not None
     ty = _common_ty(l.type, r.type)
     l_un, r_un = gen.sign_of(l), gen.sign_of(r)
     l = gen.coerce(l, ty)

@@ -146,6 +146,9 @@ class GeneratorLLVM(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign) -> 'GeneratorLLVM':
         return assign.visit(node, self)
 
+    def visit_AugAssign(self, node: ast.AugAssign) -> 'GeneratorLLVM':
+        return assign.visit_augassign(node, self)
+
     def visit_If(self, node: ast.If) -> 'GeneratorLLVM':
         return if_.visit(node, self)
 

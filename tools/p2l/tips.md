@@ -54,7 +54,7 @@ def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
 | `while cond:` | ✓ 仅函数内；`else` 子句不支持；alloca 提升到入口块 |
 | `for` | ✗ 待实现 |
 | `break` / `continue` | ✓ 仅循环内（可嵌套，作用于最内层） |
-| `x += 1` 等 AugAssign | ✗ 待实现 |
+| `x += 1` 等 AugAssign | ✓ `+= -= *= /= %= <<= >>= //=`（`//=` 同 `/` 走 sdiv）；`\|= &= ^=` 待实现 |
 | `a = b = 1` 多目标、元组解包 | ✗ |
 | `from x import y`、`assert`、`try`、`del`、`global` | ✗ |
 
