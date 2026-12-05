@@ -14,6 +14,9 @@ class GeneratorLLVM(ast.NodeVisitor):
     def __init__(self):
         self.module = ir.Module()
         self.module.triple = 'i386-unknown-unknown'
+        # i386 SysV datalayout（与 llc 默认输出一致）
+        self.module.data_layout = \
+            'e-m:e-p:32:32-f64:32:64-i64:64-i128:128-n8:16:32-S128'
         self.imports: set[str] = set()
         self.macros: dict[str, int] = {}             # c.Define 整型常量
         self.funcs: dict[str, ir.Function] = {}      # 本文件定义的函数
