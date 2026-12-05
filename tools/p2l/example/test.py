@@ -34,4 +34,24 @@ def main() -> t.CInt32:
     else:
         stdio.printf("a < x - y < b is false.\n")
 
+    s: t.CInt32 = 0
+
+    sum_c: t.CInt32
+
+    while True:
+        stdio.printf("Input sum count: \n")
+        stdio.scanf("%d", c.byref(sum_c))
+
+        if sum_c <= 100:
+            break
+        else:
+            stdio.printf("sum count > 100, plese input again\n")
+
+    i: t.CInt32 = 0
+    while (i < sum_c):
+        s = s + i
+        i = i + 1
+
+    stdio.printf("%d\n", s)
+
     return 0
