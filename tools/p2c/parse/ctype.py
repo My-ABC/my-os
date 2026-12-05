@@ -47,7 +47,7 @@ def ir_type(ann: ast.expr | None) -> ir.Type:
         elif name == 'CPtr':
             n_ptr += 1
         elif name in ('CArray', 'CArrayN'):
-            raise ValueError('array types not supported yet in llvm backend')
+            raise ValueError('array types not supported yet')
         else:
             raise ValueError(f't.{name} not supported yet')
 

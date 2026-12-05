@@ -1,0 +1,111 @@
+# python version >= 3.12
+import ast
+from llvmlite import ir
+
+from parse import (assign, declare, define_, expr, exprstmt, functiondef,
+                   import_, module, return_, with_)
+
+I32 = ir.IntType(32)
+
+
+class GeneratorLLVM(ast.NodeVisitor):
+    """AST -> LLVM IR（llvmlite）。状态与分发在此，节点逻辑在 parse/。"""
+
+    def __init__(self):
+        self.module = ir.Module()
+        self.module.triple = 'i386-unknown-unknown'
+        self.imports: set[str] = set()
+        self.macros: dict[str, int] = {}             # c.Define 整型常量
+        self.funcs: dict[str, ir.Function] = {}      # 本文件定义的函数
+        self.ext: dict[str, ir.Function] = {}        # 外部声明（vararg）
+        self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
+        self.builder: ir.IRBuilder | None = None
+        self.in_func = False
+        self.ret_ty = I32
+        self.ret_void = False
+        self._str_id = 0
+
+    def get(self) -> str:
+        return str(self.module)
+
+    def _stmt(self, node: ast.stmt) -> None:
+        # Ellipsis 占位跳过，其余交给 visit 分发
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) \
+                and node.value.value is Ellipsis:
+            return
+        self.visit(node)
+
+    # ---------- 变量存取 ----------
+
+    def _lookup(self, name: str) -> ir.Value:
+        for scope in reversed(self.vars):
+            if name in scope:
+                return scope[name]
+        raise ValueError(f'undeclared variable: {name}')
+
+    def _store_name(self, name: str, val: ir.Value) -> None:
+        assert self.builder is not None
+        ptr = self._lookup(name)
+        elem_ty = ptr.type.pointee
+        self.builder.store(self.coerce(val, elem_ty), ptr)
+
+    def lvalue_ptr(self, node: ast.expr) -> ir.Value:
+        # lvalue -> 指向元素的指针
+        assert self.builder is not None
+        if isinstance(node, ast.Name):
+            return self._lookup(node.id)
+        if isinstance(node, ast.Subscript):
+            base = expr.emit(node.value, self)
+            if not isinstance(base.type, ir.PointerType):
+                raise ValueError('subscript of non-pointer')
+            idx = self.coerce(expr.emit(node.slice, self), I32)
+            return self.builder.gep(base, [idx])
+        raise ValueError(f'unsupported lvalue: {ast.dump(node)}')
+
+    # ---------- 类型转换 ----------
+
+    def coerce(self, v: ir.Value, ty: ir.Type) -> ir.Value:
+        if v.type == ty:
+            return v
+        if isinstance(v, ir.Constant) and isinstance(v.type, ir.IntType) \
+                and isinstance(ty, ir.IntType):
+            return ir.Constant(ty, v.constant)
+        assert self.builder is not None
+        if isinstance(v.type, ir.IntType) and isinstance(ty, ir.IntType):
+            if v.type.width < ty.width:
+                return self.builder.sext(v, ty)
+            return self.builder.trunc(v, ty)
+        if isinstance(v.type, ir.IntType) and isinstance(ty, (ir.FloatType, ir.DoubleType)):
+            return self.builder.sitofp(v, ty)
+        if isinstance(v.type, (ir.FloatType, ir.DoubleType)) and isinstance(ty, ir.IntType):
+            return self.builder.fptosi(v, ty)
+        raise ValueError(f'cannot coerce {v.type} to {ty}')
+
+    # ---------- 分发 ----------
+
+    def visit_Module(self, node: ast.Module) -> 'GeneratorLLVM':
+        return module.visit(node, self)
+
+    def visit_Import(self, node: ast.Import) -> 'GeneratorLLVM':
+        return import_.visit(node, self)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> 'GeneratorLLVM':
+        return functiondef.visit(node, self)
+
+    def visit_Return(self, node: ast.Return) -> 'GeneratorLLVM':
+        return return_.visit(node, self)
+
+    def visit_Expr(self, node: ast.Expr) -> 'GeneratorLLVM':
+        return exprstmt.visit(node, self)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> 'GeneratorLLVM':
+        ann = node.annotation
+        if isinstance(ann, ast.Attribute) and ann.attr == 'Define':
+            return define_.visit(node, self)
+        return declare.visit(node, self)
+
+    def visit_Assign(self, node: ast.Assign) -> 'GeneratorLLVM':
+        return assign.visit(node, self)
+
+    def visit_With(self, node: ast.With) -> 'GeneratorLLVM':
+        return with_.visit(node, self)

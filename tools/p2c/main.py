@@ -4,7 +4,7 @@ if sys.version_info < (3, 12):
     raise RuntimeError("Python version must be >= 3.12")
 import ast
 import argparse
-from llvm.gen import LlvmGen
+from generator import GeneratorLLVM
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
         with open(python_file_path, "r") as f:
             source_code = f.read()
         tree = ast.parse(source_code)
-        generator = LlvmGen()
+        generator = GeneratorLLVM()
         generator.visit(tree)
         generated_code = generator.get()
 

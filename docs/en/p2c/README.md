@@ -41,6 +41,7 @@ Pointer helpers from `c.py`:
 ## Layout
 
 - `tools/p2c/main.py` — CLI entry (argparse)
-- `tools/p2c/llvm/gen.py` — `LlvmGen(ast.NodeVisitor)` IR generator
-- `tools/p2c/llvm/types.py` — `t.CXxx` → LLVM type mapping
+- `tools/p2c/generator.py` — `GeneratorLLVM(ast.NodeVisitor)` scaffold
+- `tools/p2c/parse/` — per-node generators (`expr.py`, `ctype.py`, ...)
 - `tools/p2c/include/` — sub-syntax specs (`t.py`, `c.py`)
+- `tools/p2c/writer.py` — indented output writer (kept as a utility)

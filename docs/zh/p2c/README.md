@@ -40,6 +40,7 @@ IR 没有 `#include`——未知被调函数自动声明为
 ## 目录结构
 
 - `tools/p2c/main.py` — CLI 入口（argparse）
-- `tools/p2c/llvm/gen.py` — `LlvmGen(ast.NodeVisitor)` IR 生成器
-- `tools/p2c/llvm/types.py` — `t.CXxx` → LLVM 类型映射
+- `tools/p2c/generator.py` — `GeneratorLLVM(ast.NodeVisitor)` 脚手架
+- `tools/p2c/parse/` — 按节点类型拆分的生成器（`expr.py`、`ctype.py` 等）
 - `tools/p2c/include/` — 子语法规格（`t.py`、`c.py`）
+- `tools/p2c/writer.py` — 缩进输出写入器（保留为工具库）
