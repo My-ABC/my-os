@@ -37,9 +37,12 @@ Pointer helpers from `c.py`:
 - `c.byref(x)` — address-of, only as a call argument
 - `c.getadr(x)` — address-of, any expression position
 - `c.getval(p)` — dereference
-- `c.setecho(0/1)` — toggle `IO_READ` line echo (vim-like raw input)
 - `p[i]` — subscript
 - `with c.scope():` — transparent block (no IR-level scope)
+
+Library calls are ordinary `mod.fn(...)` — e.g. `import console` +
+`console.con_echo(0)` toggles `IO_READ` line echo (see mini-libc
+`console.h`).
 
 ## Layout
 
