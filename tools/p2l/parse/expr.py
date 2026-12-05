@@ -149,29 +149,63 @@ def _common_ty(lt: ir.Type, rt: ir.Type) -> ir.Type:
 
 
 def _compare(node: ast.Compare, gen: 'GeneratorLLVM') -> ir.Value:
-    # 链式比较 a < b < c -> (a<b) & (b<c)，结果 i1
+    # 链式比较 a < b < c：每个操作数只求值一次（中间值以 SSA 复用），
+    # 后续比较只在前一个比较为真时才求值——c() 在 a<b 为假时不执行，
+    # 与 Python 短路语义一致。结果 i1。
     assert gen.builder is not None
-    result = None
-    left = node.left
-    for op, comp in zip(node.ops, node.comparators):
+    b = gen.builder
+
+    def cmp_once(l_val: ir.Value, op: ast.cmpop,
+                 comp: ast.expr) -> tuple[ir.Value, ir.Value]:
         name = type(op).__name__
         if name in ('Is', 'IsNot'):
             name = 'Eq' if name == 'Is' else 'NotEq'
-        l = emit(left, gen)
         r = emit(comp, gen)
-        ty = _common_ty(l.type, r.type)
-        un = gen.sign_of(l) or gen.sign_of(r)
-        l = gen.coerce(l, ty)
+        r_sign = gen.sign_of(r)
+        ty = _common_ty(l_val.type, r.type)
+        un = gen.sign_of(l_val) or r_sign
+        l = gen.coerce(l_val, ty)
         r = gen.coerce(r, ty)
+        gen.mark(r, r_sign)   # 供下一段比较 sign_of 使用
         if isinstance(ty, ir.IntType):
-            c = (gen.builder.icmp_unsigned if un
-                 else gen.builder.icmp_signed)(ICMP[name], l, r)
+            c = (b.icmp_unsigned if un
+                 else b.icmp_signed)(ICMP[name], l, r)
         else:
-            c = gen.builder.fcmp_ordered(FCMP[name], l, r)
-        result = c if result is None else gen.builder.and_(result, c)
-        left = comp
-    gen.mark(result, True)  # i1 结果按无符号标记（zext -> 0/1）
-    return result
+            c = b.fcmp_ordered(FCMP[name], l, r)
+        return c, r
+
+    pairs = list(zip(node.ops, node.comparators))
+    prev_c, prev_val = cmp_once(emit(node.left, gen),
+                                pairs[0][0], pairs[0][1])
+    if len(pairs) == 1:
+        gen.mark(prev_c, True)  # i1 结果按无符号标记（zext -> 0/1）
+        return prev_c
+
+    # 短路：第 i 个比较（i>=1）只在前一个比较为真时进入 guard 块
+    # 求值；任一假边汇入 done 并贡献 false，最后一个真值边贡献
+    # 末次比较结果。
+    fn = b.function
+    done = fn.append_basic_block('cmp.done')
+    I1 = ir.IntType(1)
+    false_c = ir.Constant(I1, 0)
+    false_in: list[tuple[ir.Value, ir.Block]] = []
+    last_blk = None
+    for i, (op, comp) in enumerate(pairs[1:]):
+        guard = fn.append_basic_block(f'cmp.{i + 1}')
+        false_in.append((false_c, b.block))
+        b.cbranch(prev_c, guard, done)
+        b.position_at_end(guard)
+        prev_c, prev_val = cmp_once(prev_val, op, comp)
+        last_blk = b.block
+    b.branch(done)
+
+    b.position_at_end(done)
+    phi = b.phi(I1, '')
+    for val, blk in false_in:
+        phi.add_incoming(val, blk)
+    phi.add_incoming(prev_c, last_blk)
+    gen.mark(phi, True)
+    return phi
 
 
 def _c_attr(func: ast.expr) -> str | None:
