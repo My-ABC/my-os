@@ -1,7 +1,7 @@
 import ast
 import writer
 
-from parse import exprstmt, functiondef, import_, module, return_
+from parse import define_, exprstmt, functiondef, import_, module, return_
 
 class GeneratorC(ast.NodeVisitor):
     def __init__(self):
@@ -52,4 +52,8 @@ class GeneratorC(ast.NodeVisitor):
 
     def visit_Expr(self, node: ast.Expr) -> 'GeneratorC':
         exprstmt.visit(node, self)
+        return self
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> 'GeneratorC':
+        define_.visit(node, self)
         return self
