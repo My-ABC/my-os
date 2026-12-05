@@ -4,17 +4,17 @@ if sys.version_info < (3, 12):
     raise RuntimeError("Python version must be >= 3.12")
 import ast
 import argparse
-from generator import GeneratorC
+from llvm.gen import LlvmGen
 
 
 def main():
     parser = argparse.ArgumentParser(
             prog='p2c',
-            description='python to C code generator',
-            epilog='Example: python main.py example.py -o example.c')
+            description='python to LLVM IR transpiler',
+            epilog='Example: python main.py example.py -o example.ll')
 
     parser.add_argument('python_file', help='Path to the Python file to convert')
-    parser.add_argument('-o', '--output', help='Output C file path')
+    parser.add_argument('-o', '--output', help='Output file path')
 
     args = parser.parse_args()
     python_file_path = args.python_file
@@ -24,14 +24,14 @@ def main():
         with open(python_file_path, "r") as f:
             source_code = f.read()
         tree = ast.parse(source_code)
-        generator = GeneratorC()
+        generator = LlvmGen()
         generator.visit(tree)
-        generated_c_code = generator.get()
+        generated_code = generator.get()
 
         if output_file_path is not None:
             try:
                 with open(output_file_path, "w") as f:
-                    f.write(generated_c_code)
+                    f.write(generated_code)
             except FileNotFoundError:
                 print(f"Output file path not found: {output_file_path}")
                 sys.exit(1)
@@ -39,7 +39,7 @@ def main():
                 print(f"Error writing to {output_file_path}: {e}")
                 sys.exit(1)
         else:
-            print(generated_c_code)
+            print(generated_code)
 
     except FileNotFoundError:
         print(f"File not found: {python_file_path}")

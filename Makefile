@@ -164,12 +164,12 @@ test-qemu-highmem:
 test-libmyc: build
 	python3 test/mini-libc/run_tests.py --qemu "$(QEMU)" --kernel "$(KERNEL)" --cc "$(CC)"
 
-# p2c 转译器：Python 子语法 -> C
-# 用法: make p2c IN=tools/p2c/example/test.py [OUT=build/test.c]
+# p2c 转译器：Python 子语法 -> LLVM IR（LLVM 14 语法，配 llc-14 使用）
+# 用法: make p2c IN=tools/p2c/example/test.py [OUT=build/test.ll]
 # 不给 OUT 时输出到 stdout
 P2C ?= python3 tools/p2c/main.py
 p2c:
-	@test -n "$(IN)" || { echo "usage: make p2c IN=<input.py> [OUT=<output.c>]"; exit 1; }
+	@test -n "$(IN)" || { echo "usage: make p2c IN=<input.py> [OUT=<output.ll>]"; exit 1; }
 	$(P2C) $(IN) $(if $(OUT),-o $(OUT),)
 
 # 编译 C 文件
