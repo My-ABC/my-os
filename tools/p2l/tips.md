@@ -54,7 +54,7 @@ def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
 | `while cond:` | ✓ 仅函数内；`else` 子句不支持；alloca 提升到入口块 |
 | `for` | ✗ 待实现 |
 | `break` / `continue` | ✓ 仅循环内（可嵌套，作用于最内层） |
-| `x += 1` 等 AugAssign | ✗ 报 `unsupported statement` |
+| `x += 1` 等 AugAssign | ✗ 待实现 |
 | `a = b = 1` 多目标、元组解包 | ✗ |
 | `from x import y`、`assert`、`try`、`del`、`global` | ✗ |
 
@@ -200,5 +200,5 @@ while i < 10:
   赋值语句留在循环体里、每轮都会执行**——是"进入块初始化"语义，
   不是自动保留上一轮的值
 - 循环体以 `break`/`return` 等终止时不再补回边；`break`/`continue`
-  之后同块的语句是死代码，会被跳过（不会在 terminator 后追加指令）
+  之后同块的语句是死代码，会被跳过（不会在终止指令后追加指令）
 - 条件每轮重新求值；`while 0:` 一类永假条件不产生循环体代码路径

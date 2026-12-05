@@ -45,7 +45,7 @@ def main() -> t.CInt32:
         if sum_c <= 100:
             break
         else:
-            stdio.printf("sum count > 100, plese input again\n")
+            stdio.printf("sum count > 100, please input again\n")
 
     i: t.CInt32 = 0
     while (i < sum_c):
