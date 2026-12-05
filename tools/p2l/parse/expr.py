@@ -25,7 +25,10 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
         if node.id in gen.macros:
             return ir.Constant(I32, gen.macros[node.id])
         assert gen.builder is not None
-        return gen.builder.load(gen._lookup(node.id))
+        v = gen.builder.load(gen._lookup(node.id))
+        # 指针变量登记的是被指向类型的符号，供 p[i]/getval 传播
+        gen.mark(v, gen.name_sign(node.id))
+        return v
     if isinstance(node, ast.UnaryOp):
         return _unary(node, gen)
     if isinstance(node, ast.BinOp):
@@ -37,7 +40,9 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
     if isinstance(node, ast.Subscript):
         ptr = gen.lvalue_ptr(node)
         assert gen.builder is not None
-        return gen.builder.load(ptr)
+        v = gen.builder.load(ptr)
+        gen.mark(v, gen.sign_of(ptr))
+        return v
     raise ValueError(f'unsupported expr: {ast.dump(node)}')
 
 
@@ -75,11 +80,17 @@ def _unary(node: ast.UnaryOp, gen: 'GeneratorLLVM') -> ir.Value:
     if isinstance(node.op, ast.UAdd):
         return v
     if isinstance(node.op, ast.USub):
-        return _neg(v, gen)
+        r = _neg(v, gen)
+        gen.mark(r, gen.sign_of(v))
+        return r
     if isinstance(node.op, ast.Not):
+        # i1 结果按无符号标记：zext 到 i32 得 0/1（sext 会变 -1）
         if isinstance(v.type, ir.IntType):
-            return gen.builder.icmp_signed('==', v, ir.Constant(v.type, 0))
-        return gen.builder.fcmp_ordered('oeq', v, ir.Constant(v.type, 0.0))
+            r = gen.builder.icmp_signed('==', v, ir.Constant(v.type, 0))
+        else:
+            r = gen.builder.fcmp_ordered('oeq', v, ir.Constant(v.type, 0.0))
+        gen.mark(r, True)
+        return r
     raise ValueError(f'unsupported unary op: {ast.dump(node.op)}')
 
 
@@ -98,10 +109,25 @@ def _binop(node: ast.BinOp, gen: 'GeneratorLLVM') -> ir.Value:
     l = emit(node.left, gen)
     r = emit(node.right, gen)
     ty = _common_ty(l.type, r.type)
+    l_un, r_un = gen.sign_of(l), gen.sign_of(r)
     l = gen.coerce(l, ty)
     r = gen.coerce(r, ty)
+    gen.mark(l, l_un)
+    gen.mark(r, r_un)
     if isinstance(ty, ir.IntType):
-        return getattr(gen.builder, BINOPS[name])(l, r)
+        un = l_un or r_un
+        # 移位结果符号取左操作数；除法/取模任一侧无符号即无符号
+        if name == 'Div':
+            op = 'udiv' if un else 'sdiv'
+        elif name == 'Mod':
+            op = 'urem' if un else 'srem'
+        elif name == 'RShift':
+            op = 'lshr' if l_un else 'ashr'
+        else:
+            op = BINOPS[name]
+        res = getattr(gen.builder, op)(l, r)
+        gen.mark(res, l_un if name in ('LShift', 'RShift') else un)
+        return res
     # 浮点
     m = {'Add': 'fadd', 'Sub': 'fsub', 'Mult': 'fmul',
          'Div': 'fdiv', 'Mod': 'frem'}.get(name)
@@ -134,14 +160,17 @@ def _compare(node: ast.Compare, gen: 'GeneratorLLVM') -> ir.Value:
         l = emit(left, gen)
         r = emit(comp, gen)
         ty = _common_ty(l.type, r.type)
+        un = gen.sign_of(l) or gen.sign_of(r)
         l = gen.coerce(l, ty)
         r = gen.coerce(r, ty)
         if isinstance(ty, ir.IntType):
-            c = gen.builder.icmp_signed(ICMP[name], l, r)
+            c = (gen.builder.icmp_unsigned if un
+                 else gen.builder.icmp_signed)(ICMP[name], l, r)
         else:
             c = gen.builder.fcmp_ordered(FCMP[name], l, r)
         result = c if result is None else gen.builder.and_(result, c)
         left = comp
+    gen.mark(result, True)  # i1 结果按无符号标记（zext -> 0/1）
     return result
 
 
@@ -168,7 +197,9 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
         p = emit(node.args[0], gen)
         if not isinstance(p.type, ir.PointerType):
             raise ValueError('c.getval of non-pointer')
-        return gen.builder.load(p)
+        v = gen.builder.load(p)
+        gen.mark(v, gen.sign_of(p))
+        return v
     if cattr == 'byref':
         # 到达这里说明不在调用参数位置（参数位由 _arg_value 拦截）
         raise ValueError('c.byref only allowed as a function argument')
@@ -188,7 +219,9 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
         fn = gen.funcs[fname]
     else:
         fn = ext_decl(fname, gen)
-    return gen.builder.call(fn, args, '')
+    res = gen.builder.call(fn, args, '')
+    gen.mark(res, gen.func_sign.get(fname, False))
+    return res
 
 
 def _arg_value(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:

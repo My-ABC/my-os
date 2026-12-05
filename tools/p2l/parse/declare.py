@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
 
 def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
-    ty = ctype.ir_type(node.annotation)
+    ty, sign = ctype.ir_type_sign(node.annotation)
     if not isinstance(node.target, ast.Name):
         raise ValueError('declare target must be a name')
     name = node.target.id
@@ -17,6 +17,7 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
 
     if name in scope:
         # 重复注解 -> 赋值
+        gen.signs[-1][name] = sign
         if node.value is not None:
             gen._store_name(name, expr.emit(node.value, gen))
         return gen
@@ -32,10 +33,14 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         g = ir.GlobalVariable(gen.module, ty, name)
         g.initializer = init
         scope[name] = g
+        gen.signs[-1][name] = sign
+        gen.mark(g, sign)
         return gen
 
     alloca = gen.builder.alloca(ty, name=name)
     scope[name] = alloca
+    gen.signs[-1][name] = sign
+    gen.mark(alloca, sign)
     if node.value is not None:
         gen._store_name(name, expr.emit(node.value, gen))
     return gen

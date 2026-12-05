@@ -22,6 +22,9 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.funcs: dict[str, ir.Function] = {}      # 本文件定义的函数
         self.ext: dict[str, ir.Function] = {}        # 外部声明（vararg）
         self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
+        self.signs: list[dict[str, bool]] = [{}]     # 与 vars 平行：变量是否无符号
+        self.vsign: dict[int, bool] = {}             # id(value) -> 无符号?（表达式传播）
+        self.func_sign: dict[str, bool] = {}         # 函数返回值是否无符号
         self.builder: ir.IRBuilder | None = None
         self.in_func = False
         self.ret_ty = I32
@@ -37,6 +40,29 @@ class GeneratorLLVM(ast.NodeVisitor):
                 and node.value.value is Ellipsis:
             return
         self.visit(node)
+
+    # ---------- 作用域 / 符号跟踪 ----------
+
+    def enter_scope(self) -> None:
+        self.vars.append({})
+        self.signs.append({})
+
+    def leave_scope(self) -> None:
+        self.vars.pop()
+        self.signs.pop()
+
+    def mark(self, v: ir.Value | None, sign: bool) -> None:
+        if v is not None:
+            self.vsign[id(v)] = bool(sign)
+
+    def sign_of(self, v: ir.Value) -> bool:
+        return self.vsign.get(id(v), False)
+
+    def name_sign(self, name: str) -> bool:
+        for s in reversed(self.signs):
+            if name in s:
+                return s[name]
+        return False
 
     # ---------- 变量存取 ----------
 
@@ -62,7 +88,9 @@ class GeneratorLLVM(ast.NodeVisitor):
             if not isinstance(base.type, ir.PointerType):
                 raise ValueError('subscript of non-pointer')
             idx = self.coerce(expr.emit(node.slice, self), I32)
-            return self.builder.gep(base, [idx])
+            ptr = self.builder.gep(base, [idx])
+            self.mark(ptr, self.sign_of(base))
+            return ptr
         raise ValueError(f'unsupported lvalue: {ast.dump(node)}')
 
     # ---------- 类型转换 ----------
@@ -76,7 +104,9 @@ class GeneratorLLVM(ast.NodeVisitor):
         assert self.builder is not None
         if isinstance(v.type, ir.IntType) and isinstance(ty, ir.IntType):
             if v.type.width < ty.width:
-                return self.builder.sext(v, ty)
+                # C 语义：无符号源 zext，有符号源 sext（与目标符号无关）
+                return (self.builder.zext(v, ty) if self.sign_of(v)
+                        else self.builder.sext(v, ty))
             return self.builder.trunc(v, ty)
         if isinstance(v.type, ir.IntType) and isinstance(ty, (ir.FloatType, ir.DoubleType)):
             return self.builder.sitofp(v, ty)
@@ -115,3 +145,12 @@ class GeneratorLLVM(ast.NodeVisitor):
 
     def visit_With(self, node: ast.With) -> 'GeneratorLLVM':
         return with_.visit(node, self)
+
+    def visit_Pass(self, node: ast.Pass) -> 'GeneratorLLVM':
+        return self
+
+    def generic_visit(self, node: ast.AST) -> 'GeneratorLLVM':
+        # 未实现的语句显式报错，避免静默丢代码（如 x += 1）
+        if isinstance(node, ast.stmt):
+            raise ValueError(f'unsupported statement: {type(node).__name__}')
+        return super().generic_visit(node)

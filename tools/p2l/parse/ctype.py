@@ -17,8 +17,9 @@ SCALARS = {
 }
 
 
-def ir_type(ann: ast.expr | None) -> ir.Type:
-    # t.CXxx | t.CPtr | ... -> LLVM 类型；数组暂不支持
+def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
+    # t.CXxx | t.CPtr | ... -> (LLVM 类型, 无符号?)；指针取被指向
+    # 基类型的符号。数组暂不支持
     if ann is None:
         raise ValueError('void return uses ir.VoidType, not ir_type')
 
@@ -34,6 +35,7 @@ def ir_type(ann: ast.expr | None) -> ir.Type:
     flat(ann)
 
     base: ir.Type | None = None
+    sign = False
     n_ptr = 0
     for p in parts:
         if not (isinstance(p, ast.Attribute)
@@ -44,6 +46,7 @@ def ir_type(ann: ast.expr | None) -> ir.Type:
             if base is not None:
                 raise ValueError('type expr has multiple base types')
             base = SCALARS[name]
+            sign = name.startswith('CU')  # CUInt*/CUChar/CUShort/...
         elif name == 'CPtr':
             n_ptr += 1
         elif name in ('CArray', 'CArrayN'):
@@ -56,4 +59,8 @@ def ir_type(ann: ast.expr | None) -> ir.Type:
     ty = base
     for _ in range(n_ptr):
         ty = ir.PointerType(ty)
-    return ty
+    return ty, sign
+
+
+def ir_type(ann: ast.expr | None) -> ir.Type:
+    return ir_type_sign(ann)[0]

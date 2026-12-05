@@ -1,5 +1,89 @@
 # p2l 使用提示
 
+## 语法一览
+
+### 模块头
+
+```python
+import t, c          # 类型/内建模块（必须）
+import stdio         # 库模块：只用于调用时剥离前缀 stdio.printf -> printf
+import console       # 同上
+```
+
+`import xxx` 不产生任何代码，只登记模块名；`import a.b` 点分名不支持。
+
+### 声明与宏
+
+```python
+x: t.CInt32 = 1                    # 函数内 alloca / 模块级 global
+p: t.CInt32 | t.CPtr = c.getadr(x) # 指针（CPtr 可重复：i32**）
+VERSION: c.Define = 42             # 整型宏，任何字面量位置可用
+x: t.CInt32                        # 纯注解（不初始化）
+x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内）
+```
+
+- 类型：`t.CInt8/16/32/64`、`t.CUInt8/16/32/64`、`t.CChar`、`t.CShort`、
+  `t.CInt`、`t.CLong`、`t.CLongLong`、`t.CUChar`、`t.CUShort`、`t.CUInt`、
+  `t.CULong`、`t.CULongLong`、`t.CFloat`、`t.CDouble`，`| t.CPtr` 加指针
+- **数组不支持**（`t.CArray`/`t.CArrayN` 报错）
+- 模块级初始化必须是常量
+
+### 函数
+
+```python
+def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
+    ...
+    return expr            # 可省（自动补 return 0 / void）
+```
+
+**参数不支持**（`def f(a: t.CInt32)` 报错）；需要传参用全局变量。
+
+### 语句
+
+| 语句 | 状态 |
+|---|---|
+| `x: T = e` / `x: T` | ✓ 声明（重复注解=赋值） |
+| `x = e` / `p[i] = e` | ✓ 赋值（目标必须已声明） |
+| `if / elif / else` | ✓ 仅函数内，见下文 |
+| `with c.scope():` | ✓ 透明块（不产生 IR 块） |
+| `return [e]` | ✓ |
+| `pass` / `...` | ✓ 空操作 |
+| 表达式语句 | 仅 `f(...)` 调用（取副作用） |
+| `while`/`for`/`break`/`continue` | ✗ 待实现 |
+| `x += 1` 等 AugAssign | ✗ 报 `unsupported statement` |
+| `a = b = 1` 多目标、元组解包 | ✗ |
+| `from x import y`、`assert`、`try`、`del`、`global` | ✗ |
+
+### 表达式
+
+| 形式 | 说明 |
+|---|---|
+| `1` `3.14` `"str"` `True` `False` | 常量；字符串 → private 全局 `[N x i8]`，用于 printf |
+| `x` `p[i]` `p[i][j]` | 变量 / 下标（切片、`p[i,j]` 不支持） |
+| `+x` `-x` `not x` | 一元（`~x` Invert 不支持） |
+| `a+b a-b a*b a/b a%b a<<b a>>b a&b a\|b a^b` | 二元，int/float 分派 |
+| `a<b a<=b a>b a>=b a==b a!=b` | 比较，支持链式 `1<x<10`；`is`/`is not` 按 ==/!= |
+| `f(args)` `mod.f(args)` | 调用；外部函数自动 `declare i32 @f(...)` |
+| `and` `or` | ✗ BoolOp 待实现 |
+| `a if c else b`、f-string、列表/元组/字典 | ✗ |
+| `s.field` Attribute | ✗（struct 不存在） |
+
+### `c.py` 内建
+
+```python
+c.byref(x)    # 取地址，仅限函数调用实参位置 -> &x
+c.getadr(x)   # 取地址，任意表达式位置 -> &x
+c.getval(p)   # 解引用 -> *p
+c.scope()     # with c.scope(): 透明块
+c.Define      # 注解型整型宏
+```
+
+### 库调用
+
+库函数就是普通 `mod.fn(...)` 调用，链接时从 `libmyc.a` 解析：
+`stdio.printf/scanf`、`console.con_echo/con_screen_preserve/con_clear/...`、
+`stdlib.*` 等。详见 `docs/*/mini-libc/`。
+
 ## `if` 语句
 
 支持 `if` / `elif` / `else`，条件可以是比较表达式、变量或字面量：
@@ -41,6 +125,21 @@ if c:
 原因：IR 里 `alloca` 位于分支基本块内，若让块外代码引用该指针会
 违反 SSA dominance，llc 会拒绝。想跨分支使用就把声明提到 `if` 外。
 
+### 分支内重新注解同名变量：遮蔽（shadowing）
+
+分支里对**外层已声明**的名字再写 `x: t.CInt32 = ...`，会在分支
+作用域新建独立 `alloca`，不影响外层变量：
+
+```python
+x: t.CInt32 = 10
+if 1:
+    x: t.CInt32 = 99   # 新 alloca x.1，只在分支内可见
+    printf("inner: %d", x)   # 99
+printf("outer: %d", x)       # 10
+```
+
+想修改外层变量用裸赋值 `x = 99`（无注解）。
+
 ### 分支里可以 `return`
 
 ```python
@@ -53,6 +152,17 @@ else:
 分支以 `return` 等终止指令结束时不会再补跳转汇合块；两个分支
 都 return 时整个 `if` 不产生 `end` 块，IR 依然合法。`elif` 链
 里混用 return 同样可以。
+
+### 有符号 / 无符号
+
+`t.CUInt*`/`t.CUChar`/`t.CUShort`/`t.CUInt`/`t.CULong`/`t.CULongLong`
+（即 `CU` 前缀）按无符号处理：
+
+- 比较 → `icmp unsigned`（`u > 3000000000` 对 `CUInt32` 成立）
+- `/`、`%` → `udiv`/`urem`；`>>` → `lshr`
+- 拓宽转换 → `zext`（`CUInt8` 200 → `CInt32` 得 200 而非 -56）
+- 混合表达式任一侧无符号则结果按无符号（除移位取左操作数符号）
+- 函数返回值符号跟随 `-> t.CUInt32` 注解；库函数（printf 等）按有符号
 
 ### 其它注意点
 

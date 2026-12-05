@@ -19,9 +19,11 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     if node.returns is None:
         ret_ir = ir.VoidType()
         gen.ret_void = True
+        gen.func_sign[node.name] = False
     else:
-        ret_ir = ctype.ir_type(node.returns)
+        ret_ir, ret_sign = ctype.ir_type_sign(node.returns)
         gen.ret_void = False
+        gen.func_sign[node.name] = ret_sign
     gen.ret_ty = ret_ir if not gen.ret_void else I32
 
     fn = ir.Function(gen.module, ir.FunctionType(ret_ir, []), node.name)
@@ -29,10 +31,10 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     entry = fn.append_basic_block('entry')
     gen.builder = ir.IRBuilder(entry)
     gen.in_func = True
-    gen.vars.append({})
+    gen.enter_scope()
     for stmt in node.body:
         gen._stmt(stmt)
-    gen.vars.pop()
+    gen.leave_scope()
     gen.in_func = False
     if not entry.is_terminated:
         gen.builder.ret(None if gen.ret_void else ir.Constant(gen.ret_ty, 0))

@@ -19,10 +19,10 @@ def _bool(v: ir.Value, gen: 'GeneratorLLVM') -> ir.Value:
 
 
 def _body(stmts: list[ast.stmt], gen: 'GeneratorLLVM') -> None:
-    gen.vars.append({})
+    gen.enter_scope()
     for stmt in stmts:
         gen._stmt(stmt)
-    gen.vars.pop()
+    gen.leave_scope()
 
 
 def visit(node: ast.If, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
