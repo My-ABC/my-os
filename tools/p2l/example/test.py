@@ -18,5 +18,9 @@ def main() -> t.CInt32:
 
     z: t.CInt32 = x - y
 
-    stdio.printf("Hello, World!. %d", z)
+    if z > 0:
+        stdio.printf("%d is positive", z)
+    else:
+        stdio.printf("%d is negative or zero", z)
+    
     return 0

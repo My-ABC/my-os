@@ -12,10 +12,10 @@ BINOPS = {'Add': 'add', 'Sub': 'sub', 'Mult': 'mul',
           'Div': 'sdiv', 'Mod': 'srem',
           'LShift': 'shl', 'RShift': 'ashr',
           'BitAnd': 'and_', 'BitOr': 'or_', 'BitXor': 'xor'}
-FCMP = {'Lt': 'olt', 'LtE': 'ole', 'Gt': 'ogt', 'GtE': 'oge',
-        'Eq': 'oeq', 'NotEq': 'une'}
-ICMP = {'Lt': 'slt', 'LtE': 'sle', 'Gt': 'sgt', 'GtE': 'sge',
-        'Eq': 'eq', 'NotEq': 'ne'}
+FCMP = {'Lt': '<', 'LtE': '<=', 'Gt': '>', 'GtE': '>=',
+        'Eq': '==', 'NotEq': '!='}
+ICMP = {'Lt': '<', 'LtE': '<=', 'Gt': '>', 'GtE': '>=',
+        'Eq': '==', 'NotEq': '!='}
 
 
 def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
