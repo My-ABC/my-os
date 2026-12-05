@@ -49,8 +49,8 @@ def main() -> t.CInt32:
 
     i: t.CInt32 = 0
     while (i < sum_c):
-        s = s + i
-        i = i + 1
+        s += i
+        i += 1
 
     stdio.printf("%d\n", s)
 
