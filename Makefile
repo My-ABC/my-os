@@ -164,24 +164,24 @@ test-qemu-highmem:
 test-libmyc: build
 	python3 test/mini-libc/run_tests.py --qemu "$(QEMU)" --kernel "$(KERNEL)" --cc "$(CC)"
 
-# p2c 转译器：Python 子语法 -> LLVM IR（LLVM 14 语法，配 llc-14 使用）
-# 用法: make p2c IN=tools/p2c/example/test.py [OUT=build/test.ll]
+# p2l 转译器：Python 子语法 -> LLVM IR（LLVM 14 语法，配 llc-14 使用）
+# 用法: make p2l IN=tools/p2l/example/test.py [OUT=build/test.ll]
 # 不给 OUT 时输出到 stdout
-P2C ?= python3 tools/p2c/main.py
+P2L ?= python3 tools/p2l/main.py
 LLC ?= llc-14
-p2c:
-	@test -n "$(IN)" || { echo "usage: make p2c IN=<input.py> [OUT=<output.ll>]"; exit 1; }
-	$(P2C) $(IN) $(if $(OUT),-o $(OUT),)
+p2l:
+	@test -n "$(IN)" || { echo "usage: make p2l IN=<input.py> [OUT=<output.ll>]"; exit 1; }
+	$(P2L) $(IN) $(if $(OUT),-o $(OUT),)
 
-# p2c 完整流水线：.py -> .ll -> .o -> .elf（链 libmyc.a，入口 _start）
-# 用法: make p2c-exe IN=tools/p2c/example/test.py [OUT=build/test.elf]
-p2c-exe: $(LIBMYC_A)
-	@test -n "$(IN)" || { echo "usage: make p2c-exe IN=<input.py> [OUT=<output.elf>]"; exit 1; }
+# p2l 完整流水线：.py -> .ll -> .o -> .elf（链 libmyc.a，入口 _start）
+# 用法: make p2l-exe IN=tools/p2l/example/test.py [OUT=build/test.elf]
+p2l-exe: $(LIBMYC_A)
+	@test -n "$(IN)" || { echo "usage: make p2l-exe IN=<input.py> [OUT=<output.elf>]"; exit 1; }
 	mkdir -p $(BUILD_DIR)
-	$(P2C) $(IN) -o $(BUILD_DIR)/p2c-tmp.ll
-	$(LLC) -filetype=obj -o $(BUILD_DIR)/p2c-tmp.o $(BUILD_DIR)/p2c-tmp.ll
-	$(LD) -m elf_i386 -nostdlib -e _start -o $(if $(OUT),$(OUT),$(BUILD_DIR)/p2c.elf) \
-		$(BUILD_DIR)/p2c-tmp.o $(LIBMYC_A)
+	$(P2L) $(IN) -o $(BUILD_DIR)/p2l-tmp.ll
+	$(LLC) -filetype=obj -o $(BUILD_DIR)/p2l-tmp.o $(BUILD_DIR)/p2l-tmp.ll
+	$(LD) -m elf_i386 -nostdlib -e _start -o $(if $(OUT),$(OUT),$(BUILD_DIR)/p2l.elf) \
+		$(BUILD_DIR)/p2l-tmp.o $(LIBMYC_A)
 
 # 编译 C 文件
 $(BUILD_DIR)/%.o: src/%.c
@@ -344,4 +344,4 @@ clean:
 	rm -rf build $(KERNEL) $(ISO) test/__pycache__ \
 		test/python/__pycache__ test/integration/__pycache__
 
-.PHONY: build libmyc shell3 examples test test-qemu test-qemu-highmem test-libmyc p2c p2c-exe disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean
+.PHONY: build libmyc shell3 examples test test-qemu test-qemu-highmem test-libmyc p2l p2l-exe disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean

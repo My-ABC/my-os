@@ -9,7 +9,7 @@ from generator import GeneratorLLVM
 
 def main():
     parser = argparse.ArgumentParser(
-            prog='p2c',
+            prog='p2l',
             description='python to LLVM IR transpiler',
             epilog='Example: python main.py example.py -o example.ll')
 

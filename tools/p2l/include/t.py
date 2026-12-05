@@ -1,6 +1,6 @@
 from typing import Any
 
-# p2c 类型标注。AST 转译器只按名字解析（见 parse/ctype.py）。
+# p2l 类型标注。AST 转译器只按名字解析（见 parse/ctype.py）。
 # 这里统一声明为 type = Any：让 Pylance 把 t.CXxx 当合法
 # 类型表达式（含裸注解），不产生告警。
 #

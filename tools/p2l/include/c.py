@@ -1,6 +1,6 @@
 from typing import Any
 
-# p2c 宏/内建定义。AST 转译器按名字解析（parse/define_.py、
+# p2l 宏/内建定义。AST 转译器按名字解析（parse/define_.py、
 # parse/expr.py、parse/with_.py），值统一为 Any 让 Pylance
 # 不把注解当非法类型表达式。
 
