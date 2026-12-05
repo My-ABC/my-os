@@ -25,8 +25,10 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内）
 - 类型：`t.CInt8/16/32/64`、`t.CUInt8/16/32/64`、`t.CChar`、`t.CShort`、
   `t.CInt`、`t.CLong`、`t.CLongLong`、`t.CUChar`、`t.CUShort`、`t.CUInt`、
   `t.CULong`、`t.CULongLong`、`t.CFloat`、`t.CDouble`，`| t.CPtr` 加指针
-- **数组不支持**（`t.CArray`/`t.CArrayN` 报错）
+- **数组不支持**（`t.CArray`/`t.CArrayN` 报错，待实现）
 - 模块级初始化必须是常量
+- `c.Define` 只能用于模块级整型常量：不能放表达式、不能在函数内
+  使用或赋值；适合做常量配置（版本号、缓冲区大小等）
 
 ### 函数
 
@@ -36,7 +38,7 @@ def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
     return expr            # 可省（自动补 return 0 / void）
 ```
 
-**参数不支持**（`def f(a: t.CInt32)` 报错）；需要传参用全局变量。
+**参数不支持**（`def f(a: t.CInt32)` 报错，待实现）；需要传参用全局变量。
 
 ### 语句
 
@@ -73,12 +75,15 @@ def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
 ### `c.py` 内建
 
 ```python
-c.byref(x)    # 取地址，仅限函数调用实参位置 -> &x
-c.getadr(x)   # 取地址，任意表达式位置 -> &x
+c.byref(x)    # 取地址，仅限函数调用实参位置 -> &x（给 scanf 这类传指针）
+c.getadr(x)   # 取地址，任意表达式位置 -> &x（可赋给指针变量、参与运算）
 c.getval(p)   # 解引用 -> *p
 c.scope()     # with c.scope(): 透明块
-c.Define      # 注解型整型宏
+c.Define      # 注解型整型宏（仅模块级整型常量）
 ```
+
+`byref` 与 `getadr` 的 IR 效果一致，都是取地址；区别只在语法位置
+限制——`byref` 专给调用实参用，`getadr` 到处能用。
 
 ### 库调用
 
@@ -169,8 +174,11 @@ else:
 
 ### 其它注意点
 
-- `if` 目前只能出现在函数体内，模块级 `if` 报错
+- `if`/`while` 目前只能出现在函数体内，模块级报错
 - 条件里的 `not in`/`is not in` 等 BoolOp 组合还没实现
+- `return`/`break`/`continue`（以及双分支都终止的 `if`）之后，同块
+  的后续语句一律判定为死代码直接跳过——保证 IR 中终止指令之后
+  不再出现其它指令
 
 ## `while` 语句
 
@@ -187,9 +195,10 @@ while i < 10:
 ```
 
 - `while ... else:` 不支持（报 `while ... else not supported yet`）
-- 循环内声明的变量作用域规则与 `if` 相同：只在循环体内有效，且
-  **每次迭代重新初始化**（声明语句每轮都执行赋值，但 alloca 已提升
-  到函数入口，不会每轮占新栈空间）
+- 循环内声明的变量作用域规则与 `if` 相同：只在循环体内有效。变量
+  的内存位置（alloca）在函数入口一次性分配；但**带初始化表达式时，
+  赋值语句留在循环体里、每轮都会执行**——是"进入块初始化"语义，
+  不是自动保留上一轮的值
 - 循环体以 `break`/`return` 等终止时不再补回边；`break`/`continue`
   之后同块的语句是死代码，会被跳过（不会在 terminator 后追加指令）
 - 条件每轮重新求值；`while 0:` 一类永假条件不产生循环体代码路径
