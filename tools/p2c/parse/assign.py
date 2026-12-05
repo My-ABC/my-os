@@ -17,7 +17,8 @@ def visit(node: ast.Assign, gen: 'GeneratorC') -> None:
 
     if isinstance(target, ast.Name):
         name = target.id
-        if name not in gen.vars[-1]:
+        # C 允许块内引用外层已声明变量，沿作用域栈向上查
+        if not any(name in s for s in gen.vars):
             raise ValueError(f'undeclared variable: {name}')
         gen.writer.writeln(f'{name} = {value};')
     elif isinstance(target, ast.Subscript):

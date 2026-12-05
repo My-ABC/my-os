@@ -12,7 +12,11 @@ def main() -> t.CInt32:
     ptr[0] = 10 # 同等于 c.getval(ptr) = 10
 
     stdio.scanf("%d %d", c.byref(x), c.byref(y))
-    z: t.CInt32 = x + y 
+
+    with c.scope():
+        z: t.CInt32 = x + y
+
+    z: t.CInt32 = x - y
 
     stdio.printf("Hello, World!. %d", z)
     return 0

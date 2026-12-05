@@ -1,17 +1,28 @@
-class macro:
-    def __init__(self):
-        ...
+from typing import Any
 
-Define = macro()
+# p2c 宏/内建定义。AST 转译器按名字解析（parse/define_.py、
+# parse/expr.py、parse/with_.py），值统一为 Any 让 Pylance
+# 不把注解当非法类型表达式。
 
-# 传引用：c.byref(x) -> &x（仅允许作为函数调用参数）
-def byref(x):
-    ...
+type Define = Any  # x: c.Define = expr -> #define x expr
 
-# 解引用：c.getval(p) -> *p（任意表达式位置）
-def getval(p):
-    ...
 
-# 取地址：c.getadr(x) -> &x（任意表达式位置）
-def getadr(x):
-    ...
+def byref(x) -> Any:
+    ...  # c.byref(x) -> &x（仅允许函数调用参数）
+
+
+def getval(p) -> Any:
+    ...  # c.getval(p) -> *p
+
+
+def getadr(x) -> Any:
+    ...  # c.getadr(x) -> &x
+
+
+class scope:
+    # with c.scope(): ... -> { ... }
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False

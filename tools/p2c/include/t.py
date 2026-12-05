@@ -1,48 +1,43 @@
-import typing
+from typing import Any
 
-class TypeBase:
-    def __init__(self, name: str):
-        self.name = name
+# p2c 类型标注。AST 转译器只按名字解析（见 parse/ctype.py）。
+# 这里统一声明为 type = Any：让 Pylance 把 t.CXxx 当合法
+# 类型表达式（含裸注解），不产生告警。
+#
+# 名字 -> C 类型对照：
+#   CInt8/16/32/64   -> int8_t/16_t/32_t/64_t
+#   CUInt8/16/32/64  -> uint8_t/16_t/32_t/64_t
+#   CChar/CShort/CInt/CLong/CLongLong -> char/short/int/long/long long
+#   CUChar/CUShort/CUInt/CULong/CULongLong -> 对应 unsigned
+#   CFloat/CDouble   -> float/double
+#   CPtr -> *, CArray -> [], CArrayN[N] -> [N]
+#   | 链顺序 = C 声明派生顺序，如 t.CInt8 | t.CPtr | t.CArrayN[10]
+#   -> int8_t(*)[10]
 
-    def __or__(self, other: "TypeBase") -> "TypeBase":
-        return TypeBase(f"{self.name}{other.name}")
-    
-    def __getitem__(self, key: typing.Any) -> "TypeBase":
-        if self.name == "[N]":
-            return TypeBase(f"[{key}]")
-        return TypeBase(f"{self.name}[{key}]")
+type CInt8      = Any
+type CInt16     = Any
+type CInt32     = Any
+type CInt64     = Any
+type CUInt8     = Any
+type CUInt16    = Any
+type CUInt32    = Any
+type CUInt64    = Any
+type CChar      = Any
+type CShort     = Any
+type CInt       = Any
+type CLong      = Any
+type CLongLong  = Any
+type CUChar     = Any
+type CUShort    = Any
+type CUInt      = Any
+type CULong     = Any
+type CULongLong = Any
+type CFloat     = Any
+type CDouble    = Any
+type CPtr       = Any
+type CArray     = Any
 
 
-CInt8 = TypeBase("int8_t")
-CInt16 = TypeBase("int16_t")
-CInt32 = TypeBase("int32_t")
-CInt64 = TypeBase("int64_t")
-
-CUInt8 = TypeBase("uint8_t")
-CUInt16 = TypeBase("uint16_t")
-CUInt32 = TypeBase("uint32_t")
-CUInt64 = TypeBase("uint64_t")
-
-CChar = TypeBase("char")
-CShort = TypeBase("short")
-CInt = TypeBase("int")
-CLong = TypeBase("long")
-CLongLong = TypeBase("long long")
-
-CUChar = TypeBase("unsigned char")
-CUShort = TypeBase("unsigned short")
-CUInt = TypeBase("unsigned int")
-CULong = TypeBase("unsigned long")
-CULongLong = TypeBase("unsigned long long")
-
-CFloat = TypeBase("float")
-CDouble = TypeBase("double")
-
-# 顺序根据C语言，比如int8_t(*)[10] 得表示成 
-# t.CInt8 | t.CPtr | t.CArrayN[10]，而不是 t.CInt8 | t.CArrayN[10] | t.CPtr
-# 支持和上面的用"|", 只能用 t.CInt32 | t.CPtr 表示 int32_t*
-CPtr = TypeBase("*")
-
-CArray = TypeBase("[]") # 无限数组，只能在Struct或函数调用使用
-# 用例：t.CInt32 | t.CArrayN[N] 表示 int32_t[N] (类型注释)
-CArrayN = TypeBase("[N]") # 有限数组, 可以分配到栈上
+# t.CArrayN[N] -> [N]
+class CArrayN[T]:
+    pass
