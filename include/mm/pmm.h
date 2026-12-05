@@ -2,8 +2,9 @@
 #define _PMM_H
 
 #include "stdint.h"
+#include "constant.h"
 
-#define PMM_PAGE_SIZE 4096U
+#define PMM_PAGE_SIZE PAGE_SIZE
 #define PMM_PHYSICAL_BITS 36U
 #define PMM_PHYSICAL_CEILING (1ULL << PMM_PHYSICAL_BITS)
 #define PMM_MAX_FRAMES ((uint32_t)(PMM_PHYSICAL_CEILING / PMM_PAGE_SIZE))

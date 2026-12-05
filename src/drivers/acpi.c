@@ -138,8 +138,6 @@ struct fadt_legacy {
 
 #define ACPI_ADDRESS_SPACE_MEMORY 0
 #define ACPI_ADDRESS_SPACE_IO     1
-#define KERNEL_VIRT_BASE 0xC0000000U
-#define KERNEL_PHYS_BASE 0x00100000U
 
 static void *acpi_physical_ptr(uint32_t physical_addr) {
     if (physical_addr < KERNEL_PHYS_BASE + 0x00300000U) {

@@ -24,11 +24,11 @@
  * The stride is derived from the real mode size at init
  * (1280x800x32 scanout is 4,096,000 B -> 4 MiB stride). */
 #define VT_FB_BASE      0xE8000000U
-#define VT_FB_LIMIT     0xF0000000U
+#define VT_FB_LIMIT     KMAP_BASE
 #if VT_FB_BASE < 0xE0400000U
 #error "VT_FB_BASE overlaps VBE scanout mapping"
 #endif
-#if VT_FB_BASE >= 0xF0000000U
+#if VT_FB_BASE >= KMAP_BASE
 #error "VT_FB_BASE overlaps KMAP window"
 #endif
 #define VT_FB_ALIGN     0x100000U

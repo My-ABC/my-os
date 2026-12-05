@@ -4,8 +4,6 @@
 #include "serial.h"
 #include "string.h"
 
-#define KERNEL_HEAP_START 0xD0000000U
-#define KERNEL_HEAP_END   0xE0000000U
 #define HEAP_BLOCK_MAGIC 0x48454150U
 
 struct heap_block {

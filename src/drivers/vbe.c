@@ -5,7 +5,7 @@
 #include "string.h"
 #include "vt.h"
 
-#define VBE_FRAMEBUFFER_ADDRESS 0xE0000000U
+#define VBE_FRAMEBUFFER_ADDRESS KERNEL_HEAP_END
 
 typedef uint16_t vbe_unaligned_u16_t __attribute__((aligned(1)));
 typedef uint32_t vbe_unaligned_u32_t __attribute__((aligned(1)));

@@ -2,13 +2,7 @@
 #define _PAGING_H
 
 #include "stdint.h"
-
-// 页大小（4KB）
-#define PAGE_SIZE 4096
-
-// 低 3GB 为用户地址空间，高 1GB 为内核地址空间
-#define USER_SPACE_END 0xC0000000U
-#define KERNEL_SPACE_BASE USER_SPACE_END
+#include "constant.h"
 
 // 页目录和页表的索引位数
 #define PD_INDEX_BITS 9

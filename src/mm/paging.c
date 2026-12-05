@@ -4,9 +4,6 @@
 #include "pmm.h"
 #include "heap.h"
 
-#define KERNEL_VIRT_BASE 0xC0000000U
-#define KERNEL_PHYS_BASE 0x00100000U
-#define KMAP_BASE 0xF0000000U
 #define PAE_ADDRESS_MASK 0x0000000FFFFFF000ULL
 
 static struct page_directory_pointer pae_pdpt __attribute__((aligned(32)));
