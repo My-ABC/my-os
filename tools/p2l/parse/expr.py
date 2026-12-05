@@ -35,6 +35,8 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
         return _binop(node, gen)
     if isinstance(node, ast.Compare):
         return _compare(node, gen)
+    if isinstance(node, ast.BoolOp):
+        return _boolop(node, gen)
     if isinstance(node, ast.Call):
         return call(node, gen)
     if isinstance(node, ast.Subscript):
@@ -206,6 +208,65 @@ def _compare(node: ast.Compare, gen: 'GeneratorLLVM') -> ir.Value:
     phi.add_incoming(prev_c, last_blk)
     gen.mark(phi, True)
     return phi
+
+
+def to_bool(v: ir.Value, gen: 'GeneratorLLVM') -> ir.Value:
+    # 条件归一化为 i1：比较/boolop/not 已是 i1；int 判 !=0；float 判 !=0.0
+    assert gen.builder is not None
+    if isinstance(v.type, ir.IntType):
+        if v.type.width == 1:
+            return v
+        return gen.builder.icmp_signed('!=', v, ir.Constant(v.type, 0))
+    return gen.builder.fcmp_ordered('!=', v, ir.Constant(v.type, 0.0))
+
+
+def _bool_const(ty: ir.Type, truth: bool) -> ir.Value:
+    if isinstance(ty, ir.IntType):
+        return ir.Constant(ty, 1 if truth else 0)
+    return ir.Constant(ty, 1.0 if truth else 0.0)
+
+
+def _boolop(node: ast.BoolOp, gen: 'GeneratorLLVM') -> ir.Value:
+    # and/or 短路：and -> b if a else False；or -> True if a else b。
+    # 每个操作数只在前一个为真/假时才进入对应 guard 块求值。
+    assert gen.builder is not None
+    b = gen.builder
+    fn = b.function
+    is_and = isinstance(node.op, ast.And)
+    acc = emit(node.values[0], gen)
+    for val_expr in node.values[1:]:
+        cond = to_bool(acc, gen)
+        if is_and:
+            # 真 -> 求值下一个操作数；假 -> 直接汇合，贡献 False
+            eval_bb = fn.append_basic_block('bool.eval')
+            merge_bb = fn.append_basic_block('bool.merge')
+            false_src = b.block
+            b.cbranch(cond, eval_bb, merge_bb)
+            b.position_at_end(eval_bb)
+            v = emit(val_expr, gen)
+            b.branch(merge_bb)
+            b.position_at_end(merge_bb)
+            phi = b.phi(v.type, '')
+            phi.add_incoming(_bool_const(v.type, False), false_src)
+            phi.add_incoming(v, eval_bb)
+        else:
+            # 真 -> 汇合，贡献 True；假 -> 求值下一个操作数
+            true_bb = fn.append_basic_block('bool.true')
+            eval_bb = fn.append_basic_block('bool.eval')
+            merge_bb = fn.append_basic_block('bool.merge')
+            b.cbranch(cond, true_bb, eval_bb)
+            b.position_at_end(true_bb)
+            b.branch(merge_bb)
+            b.position_at_end(eval_bb)
+            v = emit(val_expr, gen)
+            b.branch(merge_bb)
+            b.position_at_end(merge_bb)
+            phi = b.phi(v.type, '')
+            phi.add_incoming(_bool_const(v.type, True), true_bb)
+            phi.add_incoming(v, eval_bb)
+        acc = phi
+    gen.mark(acc, True)
+    return acc
 
 
 def _c_attr(func: ast.expr) -> str | None:

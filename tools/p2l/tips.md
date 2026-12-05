@@ -64,7 +64,7 @@ def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
 | `a+b a-b a*b a/b a%b a<<b a>>b a&b a\|b a^b` | 二元，int/float 分派 |
 | `a<b a<=b a>b a>=b a==b a!=b` | 比较，支持链式 `1<x<10`；`is`/`is not` 按 ==/!= |
 | `f(args)` `mod.f(args)` | 调用；外部函数自动 `declare i32 @f(...)` |
-| `and` `or` | ✗ BoolOp 待实现 |
+| `and` `or` | ✓ 短路（and→b if a else False；or→True if a else b），链式左结合 |
 | `a if c else b`、f-string、列表/元组/字典 | ✗ |
 | `s.field` Attribute | ✗（struct 不存在） |
 
@@ -167,4 +167,4 @@ else:
 ### 其它注意点
 
 - `if` 目前只能出现在函数体内，模块级 `if` 报错
-- 条件里的 `and`/`or`/`not in` 等 BoolOp 还没实现
+- 条件里的 `not in`/`is not in` 等 BoolOp 组合还没实现

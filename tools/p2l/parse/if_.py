@@ -2,20 +2,10 @@ import ast
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
-from parse.expr import emit
+from parse.expr import emit, to_bool
 
 if TYPE_CHECKING:
     from generator import GeneratorLLVM
-
-
-def _bool(v: ir.Value, gen: 'GeneratorLLVM') -> ir.Value:
-    # 条件归一化为 i1：比较/not 已是 i1；int 判 !=0；float 判 !=0.0
-    assert gen.builder is not None
-    if isinstance(v.type, ir.IntType):
-        if v.type.width == 1:
-            return v
-        return gen.builder.icmp_signed('!=', v, ir.Constant(v.type, 0))
-    return gen.builder.fcmp_ordered('!=', v, ir.Constant(v.type, 0.0))
 
 
 def _body(stmts: list[ast.stmt], gen: 'GeneratorLLVM') -> None:
@@ -29,7 +19,7 @@ def visit(node: ast.If, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     if gen.builder is None or not gen.in_func:
         raise ValueError('if is only supported inside functions')
     fn = gen.builder.function
-    cond = _bool(emit(node.test, gen), gen)
+    cond = to_bool(emit(node.test, gen), gen)
 
     then_bb = fn.append_basic_block('then')
     else_bb = fn.append_basic_block('else') if node.orelse else None
