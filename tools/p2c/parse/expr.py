@@ -1,16 +1,14 @@
 import ast
 from typing import TYPE_CHECKING
 
+from parse import constant
+
 if TYPE_CHECKING:
     from generator import GeneratorC
 
 
 class Expr:
     """表达式 -> C 字符串。gen 提供 imports 集合（模块前缀剥离用）。"""
-
-    C_ESCAPES = {'\\': '\\\\', '"': '\\"', '\n': '\\n', '\t': '\\t',
-                 '\r': '\\r', '\0': '\\0', '\a': '\\a', '\b': '\\b',
-                 '\f': '\\f', '\v': '\\v'}
 
     # C 优先级（数值越大越紧）
     BINOP_PREC = {'Mult': 10, 'Div': 10, 'Mod': 10,
@@ -26,29 +24,12 @@ class Expr:
 
     @classmethod
     def c_string(cls, s: str) -> str:
-        out = []
-        for ch in s:
-            if ch in cls.C_ESCAPES:
-                out.append(cls.C_ESCAPES[ch])
-            elif ord(ch) < 0x20 or ord(ch) == 0x7F:
-                out.append('\\%03o' % ord(ch))
-            else:
-                out.append(ch)
-        return '"' + ''.join(out) + '"'
+        return constant.c_string(s)
 
     @classmethod
     def render(cls, node: ast.expr, gen: 'GeneratorC') -> str:
         if isinstance(node, ast.Constant):
-            v = node.value
-            if isinstance(v, str):
-                return cls.c_string(v)
-            if v is True:
-                return 'true'
-            if v is False:
-                return 'false'
-            if v is None or v is Ellipsis:
-                raise ValueError('unsupported constant in expr')
-            return str(v)
+            return constant.render(node)
         if isinstance(node, ast.Name):
             return node.id
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
