@@ -3,7 +3,7 @@ import ast
 from llvmlite import ir
 
 from parse import (assign, declare, define_, expr, exprstmt, functiondef,
-                   if_, import_, module, return_, with_)
+                   if_, import_, module, return_, while_, with_)
 
 I32 = ir.IntType(32)
 
@@ -30,6 +30,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.ret_ty = I32
         self.ret_void = False
         self._str_id = 0
+        self.loops: list[tuple[ir.Block, ir.Block]] = []  # (continue, break)
 
     def get(self) -> str:
         return str(self.module)
@@ -38,6 +39,11 @@ class GeneratorLLVM(ast.NodeVisitor):
         # Ellipsis 占位跳过，其余交给 visit 分发
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) \
                 and node.value.value is Ellipsis:
+            return
+        # 当前块已终止（return/break/continue/双分支 if 后）则后续
+        # 语句是死代码，跳过——避免在 terminator 后追加指令产生坏 IR
+        if (self.builder is not None and self.builder.block is not None
+                and self.builder.block.is_terminated):
             return
         self.visit(node)
 
@@ -142,6 +148,15 @@ class GeneratorLLVM(ast.NodeVisitor):
 
     def visit_If(self, node: ast.If) -> 'GeneratorLLVM':
         return if_.visit(node, self)
+
+    def visit_While(self, node: ast.While) -> 'GeneratorLLVM':
+        return while_.visit(node, self)
+
+    def visit_Break(self, node: ast.Break) -> 'GeneratorLLVM':
+        return while_.visit_break(node, self)
+
+    def visit_Continue(self, node: ast.Continue) -> 'GeneratorLLVM':
+        return while_.visit_continue(node, self)
 
     def visit_With(self, node: ast.With) -> 'GeneratorLLVM':
         return with_.visit(node, self)

@@ -37,7 +37,16 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         gen.mark(g, sign)
         return gen
 
+    # alloca 提升到函数入口块首条指令之前：循环体内的声明每次迭代
+    # 只占一份栈空间（alloca-in-loop 在 -O0 下会持续消耗栈直至溢出）。
+    entry = gen.builder.function.entry_basic_block
+    cur = gen.builder.block
+    if entry.instructions:
+        gen.builder.position_before(entry.instructions[0])
+    else:
+        gen.builder.position_at_end(entry)
     alloca = gen.builder.alloca(ty, name=name)
+    gen.builder.position_at_end(cur)
     scope[name] = alloca
     gen.signs[-1][name] = sign
     gen.mark(alloca, sign)

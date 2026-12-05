@@ -49,7 +49,9 @@ def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
 | `return [e]` | ✓ |
 | `pass` / `...` | ✓ 空操作 |
 | 表达式语句 | 仅 `f(...)` 调用（取副作用） |
-| `while`/`for`/`break`/`continue` | ✗ 待实现 |
+| `while cond:` | ✓ 仅函数内；`else` 子句不支持；alloca 提升到入口块 |
+| `for` | ✗ 待实现 |
+| `break` / `continue` | ✓ 仅循环内（可嵌套，作用于最内层） |
 | `x += 1` 等 AugAssign | ✗ 报 `unsupported statement` |
 | `a = b = 1` 多目标、元组解包 | ✗ |
 | `from x import y`、`assert`、`try`、`del`、`global` | ✗ |
