@@ -15,7 +15,9 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorC') -> None:
 
     ret: str = c_type(node.returns)
     gen.writer.writeln(f'{ret} {node.name}(void) {{')
+    gen.vars.append(set())  # 函数体是新作用域
     with gen.writer.indent():
         for stmt in node.body:
             gen.stmt(stmt)
+    gen.vars.pop()
     gen.writer.writeln('}')

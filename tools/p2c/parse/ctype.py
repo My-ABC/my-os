@@ -5,6 +5,12 @@ SCALAR_TYPES = {
     'CInt32': 'int32_t', 'CInt64': 'int64_t',
     'CUInt8': 'uint8_t',  'CUInt16': 'uint16_t',
     'CUInt32': 'uint32_t', 'CUInt64': 'uint64_t',
+    'CChar': 'char',     'CShort': 'short',
+    'CInt': 'int',       'CLong': 'long',
+    'CLongLong': 'long long',
+    'CUChar': 'unsigned char',   'CUShort': 'unsigned short',
+    'CUInt': 'unsigned int',     'CULong': 'unsigned long',
+    'CULongLong': 'unsigned long long',
     'CFloat': 'float',   'CDouble': 'double',
 }
 

@@ -1,13 +1,14 @@
 import ast
 import writer
 
-from parse import define_, exprstmt, functiondef, import_, module, return_
+from parse import assign, declare, define_, exprstmt, functiondef, import_, module, return_
 
 class GeneratorC(ast.NodeVisitor):
     def __init__(self):
         self.c_code = ""
         self.writer = writer.Writer()
         self.imports: set[str] = set()   # import xxx 记录的模块名
+        self.vars: list[set[str]] = [set()]  # 作用域栈，[0] 为全局；防 C 重复声明
         self._last_lineno: int | None = None  # 上一条语句的结束行，保留空行用
 
     def gap(self, node: ast.AST) -> None:
@@ -55,5 +56,13 @@ class GeneratorC(ast.NodeVisitor):
         return self
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> 'GeneratorC':
-        define_.visit(node, self)
+        ann = node.annotation
+        if isinstance(ann, ast.Attribute) and ann.attr == 'Define':
+            define_.visit(node, self)
+        else:
+            declare.visit(node, self)
+        return self
+
+    def visit_Assign(self, node: ast.Assign) -> 'GeneratorC':
+        assign.visit(node, self)
         return self

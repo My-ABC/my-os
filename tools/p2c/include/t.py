@@ -23,6 +23,18 @@ CUInt16 = TypeBase("uint16_t")
 CUInt32 = TypeBase("uint32_t")
 CUInt64 = TypeBase("uint64_t")
 
+CChar = TypeBase("char")
+CShort = TypeBase("short")
+CInt = TypeBase("int")
+CLong = TypeBase("long")
+CLongLong = TypeBase("long long")
+
+CUChar = TypeBase("unsigned char")
+CUShort = TypeBase("unsigned short")
+CUInt = TypeBase("unsigned int")
+CULong = TypeBase("unsigned long")
+CULongLong = TypeBase("unsigned long long")
+
 CFloat = TypeBase("float")
 CDouble = TypeBase("double")
 

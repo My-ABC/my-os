@@ -39,6 +39,8 @@ class Expr:
             return ('-' if isinstance(node.op, ast.USub) else '+') + inner
         if isinstance(node, ast.Call):
             return cls.call_str(node, gen)
+        if isinstance(node, ast.Subscript):
+            return cls.subscript_str(node, gen)
         if isinstance(node, ast.BinOp):
             return cls.binop_str(node, gen)
         if isinstance(node, ast.Compare):
@@ -107,9 +109,56 @@ class Expr:
         raise ValueError(f'unsupported call target: {ast.dump(func)}')
 
     @classmethod
+    def subscript_str(cls, node: ast.Subscript, gen: 'GeneratorC') -> str:
+        # p[i] -> p[i]（指针/数组下标；切片与多维暂不支持）
+        s = node.slice
+        if isinstance(s, ast.Tuple) or not isinstance(s, ast.expr):
+            raise ValueError(f'unsupported subscript: {ast.dump(node)}')
+        return (f'{cls.render(node.value, gen)}'
+                f'[{cls.render(s, gen)}]')
+
+    @classmethod
+    def _c_attr(cls, func: ast.expr) -> str | None:
+        # c.xxx 调用的属性名；非 c. 前缀返回 None
+        if (isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == 'c'):
+            return func.attr
+        return None
+
+    @classmethod
+    def _is_byref(cls, node: ast.expr) -> bool:
+        # c.byref(x) 调用节点
+        return (isinstance(node, ast.Call)
+                and cls._c_attr(node.func) == 'byref')
+
+    @classmethod
+    def byref_str(cls, node: ast.Call, gen: 'GeneratorC') -> str:
+        # c.byref(x) -> &x（仅允许作为函数调用参数）
+        if node.keywords or len(node.args) != 1:
+            raise ValueError('c.byref takes exactly one argument')
+        arg = cls.render(node.args[0], gen)
+        if isinstance(node.args[0], (ast.BinOp, ast.Compare)):
+            arg = f'({arg})'
+        return f'&{arg}'
+
+    @classmethod
     def call_str(cls, node: ast.Call, gen: 'GeneratorC') -> str:
         if node.keywords:
             raise ValueError('keyword arguments not supported yet')
+        cattr = cls._c_attr(node.func)
+        if cattr == 'byref':
+            raise ValueError('c.byref only allowed as a function argument')
+        if cattr in ('getval', 'getadr'):
+            # c.getval(p) -> *p；c.getadr(x) -> &x（任意表达式位置）
+            if len(node.args) != 1:
+                raise ValueError(f'c.{cattr} takes exactly one argument')
+            arg = cls.render(node.args[0], gen)
+            if isinstance(node.args[0], (ast.BinOp, ast.Compare)):
+                arg = f'({arg})'
+            return ('*' if cattr == 'getval' else '&') + arg
         name = cls.func_name(node.func, gen)
-        args = ', '.join(cls.render(a, gen) for a in node.args)
+        args = ', '.join(
+            cls.byref_str(a, gen) if cls._is_byref(a) else cls.render(a, gen)
+            for a in node.args)
         return f'{name}({args})'
