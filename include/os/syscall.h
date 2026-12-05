@@ -29,6 +29,7 @@
 #define IO_CURSOR_SHOW 10 // 显示光标
 #define IO_SCREEN_SAVE    11 // 保存当前 vt 屏幕+光标到内核快照（无参数）
 #define IO_SCREEN_RESTORE 12 // 恢复快照（无参数；无快照返回 -1）
+#define IO_ECHO_SET       13 // ecx: 0/1 —— 设置本进程 IO_READ 行回显（vim-like raw）
 
 // SYS_TIME 子操作
 #define TIME_GET    1   // 返回 Unix 时间戳（UTC）

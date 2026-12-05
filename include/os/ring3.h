@@ -36,6 +36,10 @@ int32_t ring3_gets_take(char *buf);
 void ring3_gets_park(char *buf, uint32_t pos);
 void ring3_gets_clear(void);
 uint32_t ring3_current_vt(void);
+/* Per-process IO_READ line echo flag (IO_ECHO_SET). Default on;
+ * 0 suppresses sys_gets' putchar echo for vim-like raw input. */
+uint32_t ring3_get_echo(void);
+void ring3_set_echo(uint32_t on);
 int ring3_pid_vt(uint32_t pid);
 uint32_t ring3_foreground_pid_vt(int vt);
 uint32_t ring3_process_list(uint32_t *pids, uint32_t *states, uint32_t capacity);

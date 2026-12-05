@@ -19,6 +19,10 @@ def getadr(x) -> Any:
     ...  # c.getadr(x) -> &x
 
 
+def setecho(on) -> Any:
+    ...  # c.setecho(0/1) -> con_echo(on)：IO_READ 行回显开关（vim-like raw）
+
+
 class scope:
     # with c.scope(): ... -> { ... }
     def __enter__(self):

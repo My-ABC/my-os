@@ -34,6 +34,7 @@ struct ring3_process {
     uint32_t sleep_deadline;        /* PIT ticks; 0 = not sleeping */
     char *gets_buf;                 /* mid-line IO_READ park: user buf */
     uint32_t gets_pos;              /* chars consumed before the yield */
+    uint32_t echo;                  /* IO_READ line echo (0 = vim-like raw) */
     struct irq_frame *frame;
 };
 
@@ -279,6 +280,7 @@ static int ring3_schedule_internal(void (*func)(void),
     processes[i].sleep_deadline = 0U;
     processes[i].gets_buf = 0;
     processes[i].gets_pos = 0U;
+    processes[i].echo = 1U;
     processes[i].frame = frame;
     if (foreground) foreground_pid[processes[i].vt] = processes[i].pid;
 
@@ -420,6 +422,16 @@ uint32_t ring3_current_pid(void) {
 uint32_t ring3_current_vt(void) {
     if (current_process < 0) return VT_FALLBACK;
     return processes[(uint32_t)current_process].vt;
+}
+
+uint32_t ring3_get_echo(void) {
+    if (current_process < 0) return 1U;
+    return processes[(uint32_t)current_process].echo;
+}
+
+void ring3_set_echo(uint32_t on) {
+    if (current_process < 0) return;
+    processes[(uint32_t)current_process].echo = on ? 1U : 0U;
 }
 
 /* Mid-line IO_READ resume state, stored per process slot: a yield

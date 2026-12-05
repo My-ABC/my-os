@@ -36,6 +36,7 @@ IR 没有 `#include`——未知被调函数自动声明为
 - `c.byref(x)` — 取地址，仅限函数调用实参位置
 - `c.getadr(x)` — 取地址，任意表达式位置
 - `c.getval(p)` — 解引用
+- `c.setecho(0/1)` — 切换 `IO_READ` 行回显（vim 式裸输入）
 - `p[i]` — 下标
 - `with c.scope():` — 透明块（IR 层面无块作用域）
 

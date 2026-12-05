@@ -24,7 +24,7 @@ English: [English version](../en/04-syscall-abi.md)
 
 | 大类 | 名称 | 子操作 |
 |------|------|--------|
-| 1 | `SYS_IO` | `IO_WRITE`(1)、`IO_GETCHAR`(2)、`IO_READ`(3)、`IO_CLEAR`(4)、`IO_CURSOR_GET`(5)、`IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10), `IO_SCREEN_SAVE`(11), `IO_SCREEN_RESTORE`(12) |
+| 1 | `SYS_IO` | `IO_WRITE`(1)、`IO_GETCHAR`(2)、`IO_READ`(3)、`IO_CLEAR`(4)、`IO_CURSOR_GET`(5)、`IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10), `IO_SCREEN_SAVE`(11), `IO_SCREEN_RESTORE`(12), `IO_ECHO_SET`(13) |
 | 2 | `SYS_TIME` | `TIME_GET`(1)、`TIME_TO`(2)、`TIME_SLEEP`(3) |
 | 3 | `SYS_MEMORY` | `MEMORY_MALLOC`(1)、`MEMORY_CALLOC`(2)、`MEMORY_REALLOC`(3)、`MEMORY_FREE`(4) |
 | 4 | `SYS_POWER` | `PWR_SHUTDOWN`(1)、`PWR_REBOOT`(2) |
@@ -47,6 +47,7 @@ English: [English version](../en/04-syscall-abi.md)
 | 10 | `IO_CURSOR_SHOW` | 无 | 0 | 经 `vga_set_cursor_visible(1)` 恢复光标显示。 |
 | 11 | `IO_SCREEN_SAVE` | 无 | 0，失败 -1 | 把调用者 vt 的可见屏幕（VBE 下为帧缓冲像素；文本模式为 80x25 单元格窗口 + 光标行列 + 滚动偏移）快照到按 vt 分配的内核缓冲区。内核在每次把 vt 前台授予某进程时（`PROC_EXEC`、`PROC_SET_FG`、`PROC_RUN_USERCODE`）自动调用；用户程序也可直接调用。 |
 | 12 | `IO_SCREEN_RESTORE` | 无 | 0，无快照时 -1 | 把快照写回 vt 显示并恢复光标/滚动状态。该 vt 从未执行过 `IO_SCREEN_SAVE` 时返回 -1。 |
+| 13 | `IO_ECHO_SET` | `ecx` = 0/1 | 0 | 设置调用者的按进程 `IO_READ` 行回显标志。0 关闭 `sys_gets` 的 `putchar` 回显（`scanf`/`fgets`/`read(0)` 呈 vim 式裸输入）；进程创建时默认为 1。mini-libc 以 `con_echo()` 暴露。 |
 
 ## `SYS_TIME`（2）
 

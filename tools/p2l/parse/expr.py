@@ -172,6 +172,13 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     if cattr == 'byref':
         # 到达这里说明不在调用参数位置（参数位由 _arg_value 拦截）
         raise ValueError('c.byref only allowed as a function argument')
+    if cattr == 'setecho':
+        # c.setecho(on) -> con_echo(on)（mini-libc console.h）
+        if node.keywords or len(node.args) != 1:
+            raise ValueError('c.setecho takes exactly one argument')
+        args = [emit(node.args[0], gen)]
+        fn = ext_decl('con_echo', gen)
+        return gen.builder.call(fn, args, '')
 
     # 普通调用
     func = node.func

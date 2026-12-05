@@ -36,4 +36,9 @@ int con_size(uint16_t *rows, uint16_t *cols);
 int con_save_screen(void);
 int con_restore_screen(void);
 
+/* toggle line-input echo for this process (scanf/fgets/read(0)).
+ * on=0 gives vim-like raw input — typed characters are not echoed.
+ * Per-process flag, defaults to on. Returns 0 or <0. */
+int con_echo(int on);
+
 #endif /* _MINI_LIBC_CONSOLE_H */

@@ -51,3 +51,10 @@ int con_save_screen(void) {
 int con_restore_screen(void) {
     return syscall0(SYS_IO, IO_SCREEN_RESTORE) == 0 ? 0 : -1;
 }
+
+/* Toggle line-input echo for this process (IO_READ / scanf / fgets).
+ * on=0 gives vim-like raw input: typed characters are not echoed.
+ * The flag is per-process and defaults to on. */
+int con_echo(int on) {
+    return syscall2(SYS_IO, IO_ECHO_SET, (uint32_t)on, 0U) == 0 ? 0 : -1;
+}

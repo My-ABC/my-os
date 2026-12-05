@@ -89,6 +89,7 @@ static int sys_keyboard_wait_yield(struct irq_frame *frame) {
 static int sys_gets(char *buf, int size, struct irq_frame *frame) {
     int i = 0;
     int vt = (int)ring3_current_vt();
+    int echo = (int)ring3_get_echo();
     int32_t parked = ring3_gets_take(buf);
     if (parked > 0) i = parked;
     while (i < size - 1) {
@@ -128,19 +129,21 @@ static int sys_gets(char *buf, int size, struct irq_frame *frame) {
         }
         if (c == '\n' || c == '\r') {
             buf[i] = '\0';
-            putchar('\n');
+            if (echo) putchar('\n');
             ring3_gets_clear();
             return 0;
         } else if (c == '\b') {
             if (i > 0) {
                 i--;
-                putchar('\b');
-                putchar(' ');
-                putchar('\b');
+                if (echo) {
+                    putchar('\b');
+                    putchar(' ');
+                    putchar('\b');
+                }
             }
         } else {
             buf[i++] = c;
-            putchar(c);
+            if (echo) putchar(c);
         }
     }
     buf[i] = '\0';
@@ -752,6 +755,11 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                     return 0;
                 case IO_CONSOLE_INFO:
                     return ((uint32_t)vga_rows() << 16) | vga_columns();
+                case IO_ECHO_SET:
+                    /* Per-process IO_READ echo flag; sys_gets reads it
+                     * on entry so mid-line yields keep the new value. */
+                    ring3_set_echo(a1);
+                    return 0;
                 case IO_SCREEN_SAVE:
                 case IO_SCREEN_RESTORE:
                     /* Snapshot ops are display ownership too: a
