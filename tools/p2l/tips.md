@@ -124,8 +124,9 @@ if c:
 # return z   <- 编译错误
 ```
 
-原因：IR 里 `alloca` 位于分支基本块内，若让块外代码引用该指针会
-违反 SSA dominance，llc 会拒绝。想跨分支使用就把声明提到 `if` 外。
+原因：作用域在编译期弹出，名字直接不可见（alloca 本身已提升到
+函数入口块，不存在 dominance 问题）。想跨分支使用就把声明提到
+`if` 外。
 
 ### 分支内重新注解同名变量：遮蔽（shadowing）
 
@@ -170,3 +171,25 @@ else:
 
 - `if` 目前只能出现在函数体内，模块级 `if` 报错
 - 条件里的 `not in`/`is not in` 等 BoolOp 组合还没实现
+
+## `while` 语句
+
+支持 `while cond:`（仅函数内），`break`/`continue` 可用且作用于最内层循环：
+
+```python
+i: t.CInt32 = 0
+while i < 10:
+    i = i + 1
+    if i == 4:
+        continue        # 跳到下一轮条件判断
+    if i > 8:
+        break           # 跳出循环
+```
+
+- `while ... else:` 不支持（报 `while ... else not supported yet`）
+- 循环内声明的变量作用域规则与 `if` 相同：只在循环体内有效，且
+  **每次迭代重新初始化**（声明语句每轮都执行赋值，但 alloca 已提升
+  到函数入口，不会每轮占新栈空间）
+- 循环体以 `break`/`return` 等终止时不再补回边；`break`/`continue`
+  之后同块的语句是死代码，会被跳过（不会在 terminator 后追加指令）
+- 条件每轮重新求值；`while 0:` 一类永假条件不产生循环体代码路径
