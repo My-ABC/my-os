@@ -1,4 +1,5 @@
 import ast
+import sys
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
@@ -21,6 +22,15 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         if node.value is not None:
             gen._store_name(name, expr.emit(node.value, gen))
         return gen
+
+    # 内层作用域遮蔽外层同名变量：允许，但给 stderr 警告
+    for outer in reversed(gen.vars[:-1]):
+        if name in outer:
+            print(f"[P2L Warning] Line {node.lineno}: Variable '{name}' "
+                  f"shadows an outer variable. Use bare assignment "
+                  f"'{name} = ...' to modify the outer one.",
+                  file=sys.stderr)
+            break
 
     if not gen.in_func:
         # 模块级 -> LLVM global（初始化必须是常量）

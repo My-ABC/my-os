@@ -133,20 +133,27 @@ if c:
 函数入口块，不存在 dominance 问题）。想跨分支使用就把声明提到
 `if` 外。
 
-### 分支内重新注解同名变量：遮蔽（shadowing）
+### 分支内重新注解同名变量：遮蔽（shadowing）+ 警告
 
 分支里对**外层已声明**的名字再写 `x: t.CInt32 = ...`，会在分支
-作用域新建独立 `alloca`，不影响外层变量：
+作用域新建独立 `alloca`，不影响外层变量；编译器会向 **stderr**
+输出警告（不阻止编译）：
+
+```
+[P2L Warning] Line 8: Variable 'x' shadows an outer variable.
+Use bare assignment 'x = ...' to modify the outer one.
+```
 
 ```python
 x: t.CInt32 = 10
 if 1:
-    x: t.CInt32 = 99   # 新 alloca x.1，只在分支内可见
+    x: t.CInt32 = 99   # 警告 + 新 alloca x.1，只在分支内可见
     printf("inner: %d", x)   # 99
 printf("outer: %d", x)       # 10
 ```
 
-想修改外层变量用裸赋值 `x = 99`（无注解）。
+想修改外层变量用裸赋值 `x = 99`（无注解），不会触发警告。
+函数内声明遮蔽模块级全局变量同样会警告。
 
 ### 分支里可以 `return`
 
