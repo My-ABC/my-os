@@ -56,6 +56,7 @@ int fs_owns_fd(int fd);
 #define FS_FILE_REG   0
 #define FS_FILE_STDIN 1
 #define FS_FILE_STDOUT 2
+#define FS_FILE_STDERR 3
 
 typedef struct {
     int fd;         /* kernel fd; unused for console kinds */

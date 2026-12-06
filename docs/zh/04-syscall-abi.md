@@ -24,7 +24,7 @@ English: [English version](../en/04-syscall-abi.md)
 
 | 大类 | 名称 | 子操作 |
 |------|------|--------|
-| 1 | `SYS_IO` | `IO_WRITE`(1)、`IO_GETCHAR`(2)、`IO_READ`(3)、`IO_CLEAR`(4)、`IO_CURSOR_GET`(5)、`IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10), `IO_SCREEN_SAVE`(11), `IO_SCREEN_RESTORE`(12), `IO_ECHO_SET`(13), `IO_SCREEN_PRESERVE`(14) |
+| 1 | `SYS_IO` | `IO_WRITE`(1)、`IO_GETCHAR`(2)、`IO_READ`(3)、`IO_CLEAR`(4)、`IO_CURSOR_GET`(5)、`IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10), `IO_SCREEN_SAVE`(11), `IO_SCREEN_RESTORE`(12), `IO_ECHO_SET`(13), `IO_SCREEN_PRESERVE`(14), `IO_WRITE_ERR`(15) |
 | 2 | `SYS_TIME` | `TIME_GET`(1)、`TIME_TO`(2)、`TIME_SLEEP`(3) |
 | 3 | `SYS_MEMORY` | `MEMORY_MALLOC`(1)、`MEMORY_CALLOC`(2)、`MEMORY_REALLOC`(3)、`MEMORY_FREE`(4) |
 | 4 | `SYS_POWER` | `PWR_SHUTDOWN`(1)、`PWR_REBOOT`(2) |
@@ -49,6 +49,7 @@ English: [English version](../en/04-syscall-abi.md)
 | 12 | `IO_SCREEN_RESTORE` | 无 | 0，无快照时 -1 | 把快照写回 vt 显示并恢复光标/滚动状态。该 vt 从未执行过 `IO_SCREEN_SAVE` 时返回 -1。 |
 | 13 | `IO_ECHO_SET` | `ecx` = 0/1 | 0 | 设置调用者的按进程 `IO_READ` 行回显标志。0 关闭 `sys_gets` 的 `putchar` 回显（`scanf`/`fgets`/`read(0)` 呈 vim 式裸输入）；进程创建时默认为 1。mini-libc 以 `con_echo()` 暴露。 |
 | 14 | `IO_SCREEN_PRESERVE` | `ecx` = 0/1 | 0 | 设置调用者的按进程屏幕保留标志。默认 1：进程退出且仍持有本 vt 前台时，最终画面保留在屏幕上（printf 类程序）。0：`ring3_foreground_release` 会恢复前台交接时拍摄的 vt 快照，把显示回滚——适合全屏程序（游戏、编辑器）。mini-libc 以 `con_screen_preserve()` 暴露。 |
+| 15 | `IO_WRITE_ERR` | `ecx` = `const char *` | 同 `IO_WRITE` | 与 `IO_WRITE` 完全一致（同样的前台门控、4096 字节上限、同样的屏幕路径），唯一区别是 COM3 镜像带 `"[STDERR] "` 前缀。stderr 的类 Unix 通道：内核仍只输出原始字节流——颜色由调用方用 ANSI SGR 转义控制。控制台驱动按 vt 解析 `ESC [ … m` 序列：`0` 重置，`30`–`37`/`40`–`47` 设普通前/背景，`90`–`97`/`100`–`107` 设亮色前/背景，`39`/`49` 恢复默认（其余 SGR 参数忽略）；状态存在每个 vt 的 `vga_ctx` 中，同时驱动 VBE 调色板。mini-libc 将 `FILE *stderr`/`write(2,…)` 路由到此。 |
 
 ## `SYS_TIME`（2）
 

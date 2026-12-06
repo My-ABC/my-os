@@ -30,6 +30,13 @@ struct vga_ctx {
     uint16_t scroll_row;   /* ring row shown at screen top (active vt) */
     uint8_t current_color;
     uint8_t cursor_enabled;
+    /* ANSI CSI(SGR) 状态机：ESC [ <params> m。状态随 vt 保存，
+     * 切换终端互不影响。 */
+    uint8_t ansi_state;    /* 0=普通 1=收ESC 2=收CSI参数 3=丢弃至序列尾 */
+    uint8_t ansi_len;
+    uint8_t ansi_buf[24];
+    uint8_t ansi_fg;       /* 当前 SGR 前景色（VGA 调色板索引） */
+    uint8_t ansi_bg;       /* 当前 SGR 背景色 */
 };
 
 static struct vga_ctx vga_ctxs[VT_COUNT];
@@ -168,6 +175,10 @@ void vga_init(void) {
         vga_ctxs[i].cursor_col = 0;
         vga_ctxs[i].scroll_row = 0;
         vga_ctxs[i].cursor_enabled = 1;
+        vga_ctxs[i].ansi_state = 0;
+        vga_ctxs[i].ansi_len = 0;
+        vga_ctxs[i].ansi_fg = VGA_COLOR_LIGHT_GRAY;
+        vga_ctxs[i].ansi_bg = VGA_COLOR_BLACK;
     }
     outb(0x3D4, 0x0A);
     vga_cursor_start = inb(0x3D5);
@@ -214,11 +225,111 @@ void vga_set_color(enum vga_color fg, enum vga_color bg) {
     }
 }
 
+/* ---- ANSI SGR（ESC [ params m）颜色解析 ----
+ * 只支持颜色相关参数：0 重置、30-37/40-47 正常前/背景、
+ * 90-97/100-107 亮色前/背景、39/49 恢复默认；其余（加粗等）忽略。
+ * ANSI 色序 black,red,green,yellow,blue,magenta,cyan,white 对应
+ * VGA 调色板索引见下表（yellow→BROWN，white→LIGHT_GRAY）。 */
+static const uint8_t vga_ansi_norm[8] = {
+    VGA_COLOR_BLACK, VGA_COLOR_RED, VGA_COLOR_GREEN, VGA_COLOR_BROWN,
+    VGA_COLOR_BLUE, VGA_COLOR_MAGENTA, VGA_COLOR_CYAN, VGA_COLOR_LIGHT_GRAY
+};
+static const uint8_t vga_ansi_bright[8] = {
+    VGA_COLOR_DARK_GRAY, VGA_COLOR_LIGHT_RED, VGA_COLOR_LIGHT_GREEN,
+    VGA_COLOR_YELLOW, VGA_COLOR_LIGHT_BLUE, VGA_COLOR_LIGHT_MAGENTA,
+    VGA_COLOR_LIGHT_CYAN, VGA_COLOR_WHITE
+};
+
+static void vga_ansi_apply(struct vga_ctx *ctx) {
+    int fg = -1, bg = -1;
+    int params[8];
+    int n = 0, cur = 0, has = 0;
+    for (uint8_t i = 0; i <= ctx->ansi_len; ++i) {
+        char c = (char)ctx->ansi_buf[i];
+        if (c >= '0' && c <= '9') {
+            cur = cur * 10 + (c - '0');
+            has = 1;
+            continue;
+        }
+        if (n < 8) params[n++] = has ? cur : 0;
+        cur = 0;
+        has = 0;
+    }
+    if (n == 0) params[n++] = 0;
+    for (int i = 0; i < n; ++i) {
+        int p = params[i];
+        if (p == 0) {                       /* 重置 */
+            fg = VGA_COLOR_LIGHT_GRAY;
+            bg = VGA_COLOR_BLACK;
+        } else if (p >= 30 && p <= 37) {
+            fg = vga_ansi_norm[p - 30];
+        } else if (p >= 40 && p <= 47) {
+            bg = vga_ansi_norm[p - 40];
+        } else if (p >= 90 && p <= 97) {
+            fg = vga_ansi_bright[p - 90];
+        } else if (p >= 100 && p <= 107) {
+            bg = vga_ansi_bright[p - 100];
+        } else if (p == 39) {
+            fg = VGA_COLOR_LIGHT_GRAY;
+        } else if (p == 49) {
+            bg = VGA_COLOR_BLACK;
+        }
+    }
+    if (fg >= 0) ctx->ansi_fg = (uint8_t)fg;
+    if (bg >= 0) ctx->ansi_bg = (uint8_t)bg;
+    ctx->current_color = vga_color(ctx->ansi_fg, ctx->ansi_bg);
+    if (vbe_available()) {
+        vbe_set_color(ctx->ansi_fg, ctx->ansi_bg);
+    }
+}
+
+/* 喂入一个字符；返回 1 表示该字符属于转义序列、不产生字形。 */
+static int vga_ansi_feed(struct vga_ctx *ctx, char c) {
+    switch (ctx->ansi_state) {
+        case 0:
+            if ((unsigned char)c == 0x1BU) {
+                ctx->ansi_state = 1;
+                return 1;
+            }
+            return 0;
+        case 1:
+            ctx->ansi_state = 0;
+            if (c == '[') {
+                ctx->ansi_state = 2;
+                ctx->ansi_len = 0;
+                return 1;
+            }
+            return 0;   /* ESC 被吞，c 正常输出 */
+        case 2:
+            if ((c >= '0' && c <= '9') || c == ';') {
+                if (ctx->ansi_len < sizeof(ctx->ansi_buf) - 1) {
+                    ctx->ansi_buf[ctx->ansi_len++] = (uint8_t)c;
+                } else {
+                    ctx->ansi_state = 3;
+                }
+                return 1;
+            }
+            if (c == 'm' && ctx->ansi_len < sizeof(ctx->ansi_buf)) {
+                ctx->ansi_buf[ctx->ansi_len] = '\0';
+                vga_ansi_apply(ctx);
+            }
+            ctx->ansi_state = 0;
+            return 1;   /* 未知序列整体吞掉 */
+        case 3:         /* 参数溢出：丢弃至 CSI 最终字节 */
+            if (c >= 0x40 && c <= 0x7EU) ctx->ansi_state = 0;
+            return 1;
+    }
+    return 0;
+}
+
 // 打印字符
 void vga_putchar(char c) {
     int vt;
     struct vga_ctx *ctx;
     vt = vga_select(&vt, &ctx);
+    if (vga_ansi_feed(ctx, c)) {
+        return;
+    }
     if (vbe_available()) {
         vbe_putchar(c);
         return;

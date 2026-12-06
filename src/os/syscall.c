@@ -632,7 +632,8 @@ uint32_t syscall_handler(struct irq_frame *frame) {
     switch (klass) {
         case SYS_IO:
             switch (op) {
-                case IO_WRITE: { // a1: const char *str
+                case IO_WRITE:
+                case IO_WRITE_ERR: { // a1: const char *str
                     uint32_t pid = ring3_current_pid();
                     if (pid == 0U ||
                         pid != ring3_foreground_pid_vt((int)ring3_current_vt())) {
@@ -650,6 +651,9 @@ uint32_t syscall_handler(struct irq_frame *frame) {
                         return (uint32_t)-1;
                     }
                     vga_print(text);
+                    /* stderr 与 stdout 共用屏幕字节流（颜色由 ANSI
+                     * 转义控制）；仅串口日志区分来源。 */
+                    if (op == IO_WRITE_ERR) serial3_print("[STDERR] ");
                     serial3_print(text);
                     kfree(text);
                     return 0;

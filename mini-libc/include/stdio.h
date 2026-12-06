@@ -32,10 +32,12 @@ int getchar(void);
 int getline(char *buf, int size);
 
 /* ---- FILE streams ----
- * stdin/stdout are console streams (stderr deferred). fopen() returns
+ * stdin/stdout/stderr are console streams (stderr → fd 2,
+ * unbuffered, routed to IO_WRITE_ERR). fopen() returns
  * unbuffered FILE* streams over the fs.h FAT32 fd layer. */
 extern FILE *stdin;
 extern FILE *stdout;
+extern FILE *stderr;
 
 FILE   *fopen(const char *path, const char *mode);
 int     fclose(FILE *f);

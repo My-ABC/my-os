@@ -24,7 +24,7 @@ Definitions live in `include/os/syscall.h`, implementation in `src/os/syscall.c`
 
 | Class | Name | Sub-operations |
 |-------|------|----------------|
-| 1 | `SYS_IO` | `IO_WRITE`(1), `IO_GETCHAR`(2), `IO_READ`(3), `IO_CLEAR`(4), `IO_CURSOR_GET`(5), `IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10), `IO_SCREEN_SAVE`(11), `IO_SCREEN_RESTORE`(12), `IO_ECHO_SET`(13), `IO_SCREEN_PRESERVE`(14) |
+| 1 | `SYS_IO` | `IO_WRITE`(1), `IO_GETCHAR`(2), `IO_READ`(3), `IO_CLEAR`(4), `IO_CURSOR_GET`(5), `IO_CURSOR_SET`(6), `IO_CONSOLE_INFO`(7), `IO_GETCHAR_NB`(8), `IO_CURSOR_HIDE`(9), `IO_CURSOR_SHOW`(10), `IO_SCREEN_SAVE`(11), `IO_SCREEN_RESTORE`(12), `IO_ECHO_SET`(13), `IO_SCREEN_PRESERVE`(14), `IO_WRITE_ERR`(15) |
 | 2 | `SYS_TIME` | `TIME_GET`(1), `TIME_TO`(2), `TIME_SLEEP`(3) |
 | 3 | `SYS_MEMORY` | `MEMORY_MALLOC`(1), `MEMORY_CALLOC`(2), `MEMORY_REALLOC`(3), `MEMORY_FREE`(4) |
 | 4 | `SYS_POWER` | `PWR_SHUTDOWN`(1), `PWR_REBOOT`(2) |
@@ -49,6 +49,7 @@ Definitions live in `include/os/syscall.h`, implementation in `src/os/syscall.c`
 | 12 | `IO_SCREEN_RESTORE` | none | 0, -1 when no snapshot exists | Writes the saved snapshot back to the vt's display and restores cursor/scroll state. Returns -1 if `IO_SCREEN_SAVE` never ran for this vt. |
 | 13 | `IO_ECHO_SET` | `ecx` = 0/1 | 0 | Sets the caller's per-process `IO_READ` line-echo flag. 0 suppresses `sys_gets`' `putchar` echo (vim-like raw input for `scanf`/`fgets`/`read(0)`); defaults to 1 at process creation. mini-libc exposes it as `con_echo()`. |
 | 14 | `IO_SCREEN_PRESERVE` | `ecx` = 0/1 | 0 | Sets the caller's per-process screen-preserve flag. Default 1: when the process exits while owning its vt foreground, its final frame stays on screen (printf-style programs). 0: `ring3_foreground_release` restores the vt snapshot taken at foreground handoff, rolling the display back — for fullscreen apps (games, editors). mini-libc exposes it as `con_screen_preserve()`. |
+| 15 | `IO_WRITE_ERR` | `ecx` = `const char *` | same as `IO_WRITE` | Identical to `IO_WRITE` (same foreground gate, same 4096-byte cap, same screen path), except the COM3 mirror is prefixed with `"[STDERR] "`. stderr's Unix-style channel: the kernel still ships a raw byte stream — colors are the caller's job via ANSI SGR escapes. The console driver parses `ESC [ … m` sequences per vt: `0` resets, `30`–`37`/`40`–`47` set normal fg/bg, `90`–`97`/`100`–`107` set bright fg/bg, `39`/`49` restore defaults (other SGR params ignored); state lives in each vt's `vga_ctx` and also drives the VBE palette. mini-libc routes `FILE *stderr`/`write(2,…)` here. |
 
 ## `SYS_TIME` (2)
 

@@ -12,11 +12,34 @@
 static char cbuf[CBUF_CAP];
 static size_t clen;
 
+static void err_flush(void);
+
 static void cflush(void) {
     if (clen == 0) return;
+    err_flush();   /* 先发滞留的 stderr，保证与 stdout 的时序 */
     cbuf[clen] = '\0';
     syscall1(SYS_IO, IO_WRITE, (unsigned)cbuf);
     clen = 0;
+}
+
+/* ---- stderr：无缓冲语义 ----
+ * stderr 字节先进 ebuf，在每个 stdio 调用边界（fputc/fputs/fwrite/
+ * fprintf/fflush）结束时一次性经 IO_WRITE_ERR 发出，因此不被 stdout
+ * 的 cbuf 缓冲区推迟；ebuf 只在单次调用内部短暂持有数据。 */
+#define EBUF_CAP 512
+static char ebuf[EBUF_CAP];
+static size_t elen;
+
+static void err_putc(int c) {
+    if (elen >= EBUF_CAP - 1) err_flush();
+    ebuf[elen++] = (char)c;
+}
+
+static void err_flush(void) {
+    if (elen == 0) return;
+    ebuf[elen] = '\0';
+    syscall1(SYS_IO, IO_WRITE_ERR, (unsigned)ebuf);
+    elen = 0;
 }
 
 /* ================= output core ================= */
@@ -553,8 +576,10 @@ int sscanf(const char *s, const char *fmt, ...) {
 
 static FILE stdin_obj  = { -1, 0, 0, FS_FILE_STDIN,  -1 };
 static FILE stdout_obj = { -1, 0, 0, FS_FILE_STDOUT, -1 };
+static FILE stderr_obj = { -1, 0, 0, FS_FILE_STDERR, -1 };
 FILE *stdin  = &stdin_obj;
 FILE *stdout = &stdout_obj;
+FILE *stderr = &stderr_obj;
 
 /* one char out; REG files go through fs_fputc, console streams share
  * the printf buffer so ordering with printf() is preserved */
@@ -569,6 +594,10 @@ static int file_putc_raw(FILE *f, int c) {
     if (f->kind == FS_FILE_STDOUT) {
         if (clen >= CBUF_CAP - 1) cflush();
         cbuf[clen++] = (char)c;
+        return c;
+    }
+    if (f->kind == FS_FILE_STDERR) {
+        err_putc(c);
         return c;
     }
     f->err = 1;
@@ -655,6 +684,7 @@ size_t fwrite(const void *buf, size_t size, size_t count, FILE *f) {
     size_t total = size * count, done = 0;
     while (done < total && file_putc_raw(f, (unsigned char)p[done]) != EOF)
         ++done;
+    if (f->kind == FS_FILE_STDERR) err_flush();
     return done / size;
 }
 
@@ -663,7 +693,9 @@ int fgetc(FILE *f) {
 }
 
 int fputc(int c, FILE *f) {
-    return file_putc_raw(f, c);
+    int rc = file_putc_raw(f, c);
+    if (f != 0 && f->kind == FS_FILE_STDERR) err_flush();
+    return rc;
 }
 
 int fputs(const char *s, FILE *f) {
@@ -673,6 +705,7 @@ int fputs(const char *s, FILE *f) {
         if (file_putc_raw(f, (unsigned char)*s++) == EOF) return EOF;
         ++n;
     }
+    if (f != 0 && f->kind == FS_FILE_STDERR) err_flush();
     return n;
 }
 
@@ -696,6 +729,7 @@ int fprintf(FILE *f, const char *fmt, ...) {
     int rc = vformat(&o, fmt, ap);
     va_end(ap);
     if (f->kind == FS_FILE_STDOUT) cflush();
+    else if (f->kind == FS_FILE_STDERR) err_flush();
     return rc;
 }
 
@@ -717,7 +751,9 @@ void clearerr(FILE *f) {
 }
 
 int fflush(FILE *f) {
-    if (f == 0 || f->kind == FS_FILE_STDOUT) { cflush(); return 0; }
+    if (f == 0) { cflush(); err_flush(); return 0; }
+    if (f->kind == FS_FILE_STDOUT) { cflush(); return 0; }
+    if (f->kind == FS_FILE_STDERR) { err_flush(); return 0; }
     if (f->kind == FS_FILE_REG) return 0;   /* unbuffered: nothing to do */
     f->err = 1;
     return EOF;

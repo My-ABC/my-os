@@ -31,6 +31,7 @@
 #define IO_SCREEN_RESTORE 12 // 恢复快照（无参数；无快照返回 -1）
 #define IO_ECHO_SET       13 // ecx: 0/1 —— 设置本进程 IO_READ 行回显（vim-like raw）
 #define IO_SCREEN_PRESERVE 14 // ecx: 0/1 —— 退出时是否保留本进程最终画面（0=恢复快照）
+#define IO_WRITE_ERR    15   // 同 IO_WRITE，但串口镜像带 "[STDERR] " 前缀（ANSI 转义原样透传）
 
 // SYS_TIME 子操作
 #define TIME_GET    1   // 返回 Unix 时间戳（UTC）

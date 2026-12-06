@@ -93,13 +93,17 @@ There is no real buffering yet — console output goes to
 
 ## FILE streams
 
-`stdin` and `stdout` are console streams (`stderr` is deferred).
-`fopen()` returns **unbuffered** `FILE*` streams over the `fs.h`
-fd layer — every call is a syscall.
+`stdin`, `stdout` and `stderr` are console streams. `stderr` is
+**unbuffered**: every `fputc`/`fputs`/`fwrite`/`fprintf` call flushes
+its bytes immediately via `IO_WRITE_ERR` (fd 2), so error output is
+never trapped behind `stdout`'s buffer; the kernel mirrors it to COM3
+with a `"[STDERR] "` prefix. `fopen()` returns **unbuffered**
+`FILE*` streams over the `fs.h` fd layer — every call is a syscall.
 
 ```c
 extern FILE *stdin;
 extern FILE *stdout;
+extern FILE *stderr;
 ```
 
 ### `FILE *fopen(const char *path, const char *mode)`
@@ -167,5 +171,28 @@ extern FILE *stdout;
 
 - **Parameters**: `f` — stream.
 - **Returns**: `feof`/`ferror` — nonzero flag; `fflush` — `0`
-  (no-op, unbuffered); `clearerr` — nothing.
+  (`stderr` flushes its pending bytes; `stdout`/`NULL` flush the
+  console buffer); `clearerr` — nothing.
 - **Details**: eof/error flags are sticky until `clearerr`.
+
+## ANSI colors
+
+The console understands ANSI SGR escape sequences embedded in the
+byte stream — the kernel ships raw bytes and the driver parses
+`ESC [ … m` per vt (state kept in `vga_ctx`, also drives the VBE
+palette):
+
+| Sequence | Effect |
+|----------|--------|
+| `\033[0m` | reset fg/bg to defaults |
+| `\033[3Xm` (X=0–7) | foreground: black red green yellow blue magenta cyan white |
+| `\033[4Xm` (X=0–7) | background (same color order) |
+| `\033[9Xm` / `\033[10Xm` | bright foreground / background |
+| `\033[39m` / `\033[49m` | default foreground / background |
+
+Other SGR parameters (bold, underline, …) are ignored. Example:
+
+```c
+fprintf(stderr, "\033[31mError: %s\033[0m\n", msg);
+printf("\033[32mOK\033[0m\n");
+```

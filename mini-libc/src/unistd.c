@@ -70,13 +70,15 @@ ssize_t write(int fd, const void *buf, size_t count) {
     if ((fd == 1 || fd == 2) && !fs_owns_fd(fd)) {
         /* Console output: IO_WRITE wants a NUL-terminated string, so
          * chunk into CONSOLE_WRITE_MAX pieces. Embedded NUL bytes
-         * truncate a chunk early (the console is text-only); stderr
-         * has no separate stream and shares the console. */
+         * truncate a chunk early (the console is text-only); fd 2
+         * (stderr) uses IO_WRITE_ERR so the kernel tags the serial
+         * mirror with a "[STDERR] " prefix. */
         if (count == 0) return 0;
         if (buf == 0) {
             errno = EINVAL;
             return -1;
         }
+        const uint32_t op = (fd == 2) ? IO_WRITE_ERR : IO_WRITE;
         const char *p = (const char *)buf;
         size_t done = 0;
         while (done < count) {
@@ -85,7 +87,7 @@ ssize_t write(int fd, const void *buf, size_t count) {
             if (chunk > CONSOLE_WRITE_MAX) chunk = CONSOLE_WRITE_MAX;
             memcpy(tmp, p + done, chunk);
             tmp[chunk] = '\0';
-            if (syscall1(SYS_IO, IO_WRITE, (unsigned)tmp) != 0) {
+            if (syscall1(SYS_IO, op, (unsigned)tmp) != 0) {
                 errno = EIO;
                 return done != 0 ? (ssize_t)done : -1;
             }

@@ -46,6 +46,7 @@ TESTS = [
     ("core",    "setjmp.elf",   "core/setjmp.c",   "DONE-setjmp"),
     ("core",    "assert.elf",   "core/assert.c",   "DONE-assert"),
     ("stdio",   "stdio.elf",    "stdio/stdio.c",   "DONE-stdio"),
+    ("stdio",   "stderr.elf",   "stdio/stderr.c",  "DONE-stderr"),
     ("fs",      "fs.elf",       "fs/fs.c",         "DONE-fs"),
     ("os",      "errno.elf",    "os/errno.c",      "DONE-errno"),
     ("os",      "time.elf",     "os/time.c",       "DONE-time"),
@@ -256,6 +257,24 @@ def run_chunk(session, chunk, results):
                 if "W1-OK" not in seg or "W2-OK" not in seg:
                     ok = False
                     msg += " | console write markers missing"
+            # stderr.elf: COM3 must carry stdout/stderr in call order,
+            # stderr chunks prefixed with "[STDERR] ", and the raw
+            # ANSI SGR sequence must pass through unmodified.
+            if disk_name == "stderr.elf" and ok:
+                s3 = bytes(session.serial3_data)
+                order = [b"O1-out", b"[STDERR] O2-err", b"O3-out",
+                         b"O4-out", b"O5-out", b"O6-out",
+                         b"[STDERR] O7-err", b"[STDERR] O8-err"]
+                pos, good = -1, True
+                for marker in order:
+                    i = s3.find(marker, pos + 1)
+                    if i < 0:
+                        good = False
+                        break
+                    pos = i
+                if not good or b"\x1b[31m" not in s3:
+                    ok = False
+                    msg += " | stderr order/prefix/ANSI broken on COM3"
             results.append((tag, ok, msg))
         except IntegrationFailure as e:
             results.append((tag, False, str(e)))

@@ -81,13 +81,16 @@
 
 ## FILE 流
 
-`stdin` 和 `stdout` 是控制台流（`stderr` 暂缓）。`fopen()` 返回
-基于 `fs.h` fd 层的**无缓冲** `FILE*` 流——每次调用都是一次
-系统调用。
+`stdin`、`stdout` 和 `stderr` 都是控制台流。`stderr` 是**无缓冲**
+的：每次 `fputc`/`fputs`/`fwrite`/`fprintf` 调用结束时立即经
+`IO_WRITE_ERR`（fd 2）发出字节，不会被 `stdout` 的缓冲区推迟；
+内核把它镜像到 COM3 并加 `"[STDERR] "` 前缀。`fopen()` 返回基于
+`fs.h` fd 层的**无缓冲** `FILE*` 流——每次调用都是一次系统调用。
 
 ```c
 extern FILE *stdin;
 extern FILE *stdout;
+extern FILE *stderr;
 ```
 
 ### `FILE *fopen(const char *path, const char *mode)`
@@ -150,5 +153,27 @@ extern FILE *stdout;
 
 - **参数**：`f` — 流。
 - **返回值**：`feof`/`ferror` — 非零标志；`fflush` — `0`
-  （无操作，无缓冲）；`clearerr` — 无返回值。
+  （`stderr` 冲刷待发字节；`stdout`/`NULL` 冲刷控制台缓冲）；
+  `clearerr` — 无返回值。
 - **详细说明**：eof/error 标志为粘性，直到 `clearerr`。
+
+## ANSI 颜色
+
+控制台理解字节流中的 ANSI SGR 转义序列——内核只输出原始字节，
+驱动按 vt 解析 `ESC [ … m`（状态存在 `vga_ctx` 中，同时驱动
+VBE 调色板）：
+
+| 序列 | 作用 |
+|------|------|
+| `\033[0m` | 前/背景恢复默认 |
+| `\033[3Xm`（X=0–7） | 前景色：黑 红 绿 黄 蓝 品红 青 白 |
+| `\033[4Xm`（X=0–7） | 背景色（色序相同） |
+| `\033[9Xm` / `\033[10Xm` | 亮色前景 / 背景 |
+| `\033[39m` / `\033[49m` | 默认前景 / 背景 |
+
+其余 SGR 参数（加粗、下划线等）忽略。示例：
+
+```c
+fprintf(stderr, "\033[31mError: %s\033[0m\n", msg);
+printf("\033[32mOK\033[0m\n");
+```
