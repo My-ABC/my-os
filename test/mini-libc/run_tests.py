@@ -127,7 +127,7 @@ def main():
     ap.add_argument("--cc", default=default_cc(),
                     help="C compiler for test ELFs (default: i686-elf-gcc "
                          "if present, else gcc)")
-    ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--keep", action="store_true",
                     help="keep the temp workdir")
     args = ap.parse_args()
@@ -143,7 +143,7 @@ def main():
         # FAT32 root dir on the 64 MiB test image holds ~16 entries;
         # keep <=7 ELFs per disk (plus tdata.txt) and boot one QEMU
         # session per chunk.
-        chunks = [TESTS[i:i + 7] for i in range(0, len(TESTS), 6)]
+        chunks = [TESTS[i:i + 6] for i in range(0, len(TESTS), 6)]
         chunks.append([AFail + (None,)])   # negative test, own session
         chunks.append([Stdin])             # interactive stdin, own session
         chunks.append([Power + (None,)])   # power test, own session
@@ -156,6 +156,20 @@ def main():
             try:
                 session.start()
                 session.wait_for(b"Unix timestamp", timeout=90)
+                # Test disks carry no /boot/shell3.elf, so the vt
+                # supervisor burns through spawn retries on both vts,
+                # then the ring0 kernel shell takes over (its prompt
+                # is screen-only). A `run` issued while a vt is still
+                # spawning loses its foreground handoff and the child's
+                # IO_WRITE is silently dropped — so gate on BOTH vts
+                # being disabled, then on the shell-ready marker
+                # ("myos / >" covers a real shell3 disk instead).
+                session.wait_for(b"vt 0 spawn retries exhausted",
+                                 timeout=300)
+                session.wait_for(b"vt 1 spawn retries exhausted",
+                                 timeout=120)
+                session.wait_for_regex(
+                    rb"ring0 shell ready|myos / >", timeout=60)
                 if chunk[0][0] == "power":
                     run_power_test(session, results)
                 else:
@@ -232,15 +246,15 @@ def run_chunk(session, chunk, results):
                 # long line for the truncation check, 'z'/'y'
                 # single-char lines for the getchar contract checks,
                 # and a final line for the read(0) fd mapping check.
-                time.sleep(0.5)
+                time.sleep(1.0)
                 for line in ("stdin-line-one", "stdin-line-two",
                              "stdin-line-three-long", "z", "y",
                              "fd-read-line"):
                     session.send_line(line)
-                    time.sleep(0.15)
+                    time.sleep(0.3)
             # wait for the complete DONE line, not just the tag prefix
             session.wait_for_regex(
-                marker.encode() + rb" fails=\d+", timeout=40)
+                marker.encode() + rb" fails=\d+", timeout=120)
             seg = session.serial_all_text()[before:]
             tail = seg[seg.rfind(marker):]
             fails_line = [l for l in tail.splitlines() if "fails=" in l]

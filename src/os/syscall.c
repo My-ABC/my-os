@@ -538,9 +538,11 @@ void sysfs_close_all(struct user_mm *mm) {
  * compute the chunk. Returns 1 with a kmalloc'd buffer in *kbuf_out
  * (caller frees after copying to user), 0 on EOF/empty, -1 on error. */
 static int sysfs_fread_locked(struct user_fs_fd *fd, uint32_t size,
-                              uint8_t **kbuf_out, uint32_t *chunk_out) {
+                              uint8_t **kbuf_out, uint32_t *chunk_out,
+                              uint32_t *off_out) {
     *kbuf_out = 0;
     *chunk_out = 0;
+    *off_out = 0;
     if (size == 0U) return 0;
 
     uint8_t *kbuf = (uint8_t *)kmalloc(FAT32_MAX_FILE_SIZE);
@@ -557,6 +559,9 @@ static int sysfs_fread_locked(struct user_fs_fd *fd, uint32_t size,
     }
     uint32_t chunk = size;
     if (chunk > file_size - fd->offset) chunk = file_size - fd->offset;
+    /* kbuf holds the whole file from byte 0; the caller must copy
+     * from kbuf + *off_out, not kbuf. */
+    *off_out = fd->offset;
     fd->offset += chunk;
     *kbuf_out = kbuf;
     *chunk_out = chunk;
@@ -1063,13 +1068,14 @@ static uint32_t sys_fs_dispatch(uint32_t op, uint32_t a1, uint32_t a2,
             }
             uint8_t *kbuf = 0;
             uint32_t chunk = 0;
+            uint32_t off = 0;
             fs_lock_enter();
             rc = sysfs_fread_locked(&mm->fs_fds[index], a3,
-                                    &kbuf, &chunk);
+                                    &kbuf, &chunk, &off);
             fs_lock_leave();
             if (rc < 0) return (uint32_t)-1;
             if (rc == 0) return 0;
-            memcpy((void *)a2, kbuf, chunk);
+            memcpy((void *)a2, kbuf + off, chunk);
             kfree(kbuf);
             return chunk;
         }

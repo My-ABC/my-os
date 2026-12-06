@@ -1129,6 +1129,9 @@ void start_shell(void) {
     char *argv[16];
     int argc;
 
+    /* Screen-only banner follows; this marker lets serial-driven
+     * test harnesses detect that the ring0 shell is reading input. */
+    serial_print("[SHELL] ring0 shell ready\n");
     vga_clear();
     printf("MyOS Shell\n");
     printf("Type 'help' for available commands.\n");
