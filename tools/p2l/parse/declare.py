@@ -17,7 +17,14 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     scope = gen.vars[-1]
 
     if name in scope:
-        # 重复注解 -> 赋值
+        # 重复注解 -> 赋值；但 LLVM 类型必须一致，否则 alloca/global
+        # 的元素类型与 store 的值类型不匹配，会产生非法 IR
+        old_ty = gen.vtypes[-1].get(name)
+        if old_ty is not None and str(old_ty) != str(ty):
+            raise ValueError(
+                f"line {node.lineno}: cannot redeclare '{name}' with "
+                f"type {ty} (was {old_ty}); use a different name or "
+                f"bare assignment for the old type")
         gen.signs[-1][name] = sign
         if node.value is not None:
             gen._store_name(name, expr.emit(node.value, gen))
@@ -44,6 +51,7 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         g.initializer = init
         scope[name] = g
         gen.signs[-1][name] = sign
+        gen.vtypes[-1][name] = ty
         gen.mark(g, sign)
         return gen
 
@@ -59,6 +67,7 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     gen.builder.position_at_end(cur)
     scope[name] = alloca
     gen.signs[-1][name] = sign
+    gen.vtypes[-1][name] = ty
     gen.mark(alloca, sign)
     if node.value is not None:
         gen._store_name(name, expr.emit(node.value, gen))

@@ -19,7 +19,8 @@ x: t.CInt32 = 1                    # 函数内 alloca / 模块级 global
 p: t.CInt32 | t.CPtr = c.getadr(x) # 指针（CPtr 可重复：i32**）
 VERSION: c.Define = 42             # 整型宏，任何字面量位置可用
 x: t.CInt32                        # 纯注解（不初始化）
-x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内）
+x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
+                                   # LLVM 类型必须一致，否则报错）
 ```
 
 - 类型：`t.CInt8/16/32/64`、`t.CUInt8/16/32/64`、`t.CChar`、`t.CShort`、
@@ -44,7 +45,7 @@ def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
 
 | 语句 | 状态 |
 |---|---|
-| `x: T = e` / `x: T` | ✓ 声明（重复注解=赋值） |
+| `x: T = e` / `x: T` | ✓ 声明（重复注解=赋值；类型变了报错） |
 | `x = e` / `p[i] = e` | ✓ 赋值（目标必须已声明） |
 | `if / elif / else` | ✓ 仅函数内，见下文 |
 | `with c.scope():` | ✓ 透明块（不产生 IR 块） |

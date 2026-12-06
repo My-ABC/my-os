@@ -23,6 +23,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.ext: dict[str, ir.Function] = {}        # 外部声明（vararg）
         self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
         self.signs: list[dict[str, bool]] = [{}]     # 与 vars 平行：变量是否无符号
+        self.vtypes: list[dict[str, ir.Type]] = [{}] # 与 vars 平行：声明的 LLVM 类型
         self.vsign: dict[int, bool] = {}             # id(value) -> 无符号?（表达式传播）
         self.func_sign: dict[str, bool] = {}         # 函数返回值是否无符号
         self.builder: ir.IRBuilder | None = None
@@ -52,10 +53,12 @@ class GeneratorLLVM(ast.NodeVisitor):
     def enter_scope(self) -> None:
         self.vars.append({})
         self.signs.append({})
+        self.vtypes.append({})
 
     def leave_scope(self) -> None:
         self.vars.pop()
         self.signs.pop()
+        self.vtypes.pop()
 
     def mark(self, v: ir.Value | None, sign: bool) -> None:
         if v is not None:
