@@ -1,0 +1,5 @@
+name = "my-os-lean-test"
+defaultTargets = ["Main"]
+
+[[lean_lib]]
+name = "Main"
