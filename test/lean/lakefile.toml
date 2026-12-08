@@ -1,4 +1,4 @@
-name = "my-os-lean-test"
+name = "myos-mem-test"
 defaultTargets = ["myos-mem-test"]
 
 [[lean_lib]]
