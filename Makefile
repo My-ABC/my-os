@@ -164,6 +164,10 @@ test-qemu-highmem:
 test-libmyc: build
 	python3 test/mini-libc/run_tests.py --qemu "$(QEMU)" --kernel "$(KERNEL)" --cc "$(CC)"
 
+# Lean 4 (Lake) 测试工程：test/lean/
+test-lean:
+	cd test/lean && lake build
+
 # p2l 转译器：Python 子语法 -> LLVM IR（LLVM 14 语法，配 llc-14 使用）
 # 用法: make p2l IN=tools/p2l/example/test.py [OUT=build/test.ll]
 # 不给 OUT 时输出到 stdout

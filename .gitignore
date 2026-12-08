@@ -33,3 +33,6 @@ qemu.log
 *.pid
 
 __pycache__/
+
+# Lean/Lake
+.lake/
