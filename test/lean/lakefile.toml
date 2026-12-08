@@ -1,5 +1,9 @@
 name = "my-os-lean-test"
-defaultTargets = ["Main"]
+defaultTargets = ["r0mem"]
 
 [[lean_lib]]
-name = "Main"
+name = "R0mem"
+
+[[lean_exe]]
+name = "r0mem"
+root = "Main"
