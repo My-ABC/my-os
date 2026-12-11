@@ -123,6 +123,18 @@ def main() -> t.CInt32:
     vni: t.CInt32 = vn                  # void* -> int（ptrtoint）
     stdio.printf("null check = %d\n", vni)
 
+    # 递归 fib：输入 1..10
+    fib_n: t.CInt32
+    while True:
+        stdio.printf("Input fib n (1..10): \n")
+        stdio.scanf("%d", c.byref(fib_n))
+        if 1 <= fib_n <= 10:
+            break
+        else:
+            stdio.printf("fib n must be 1..10, please input again\n")
+
+    stdio.printf("fib(%d) = %d\n", fib_n, fib(fib_n))
+
     return 0
 
 def sum_to(n: t.CInt32) -> t.CInt32:
@@ -132,3 +144,8 @@ def sum_to(n: t.CInt32) -> t.CInt32:
         total += i
         i += 1
     return total
+
+def fib(n: t.CInt32) -> t.CInt32:
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
