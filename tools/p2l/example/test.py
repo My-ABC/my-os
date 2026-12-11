@@ -5,6 +5,7 @@ true: c.Define = 1
 false: c.Define = 0
 
 factor: t.CInt32 = 7
+vslot: t.CPtr              # void* 全局槽
 
 def abs_val(v: t.CInt32) -> t.CInt32:
     if v < 0:
@@ -18,6 +19,15 @@ def max_val(a: t.CInt32, b: t.CInt32) -> t.CInt32:
 
 def shadow_demo(factor: t.CInt32) -> t.CInt32:
     return factor + factor
+
+def vstore(p: t.CPtr) -> t.CVoid:
+    vslot = p
+
+def vload() -> t.CPtr:
+    return vslot
+
+def vset(dst: t.CPtr | t.CPtr, v: t.CPtr) -> t.CVoid:
+    dst[0] = v             # 经 void** 写 void*
 
 def main() -> t.CInt32:
     x: t.CInt32
@@ -72,6 +82,22 @@ def main() -> t.CInt32:
     stdio.printf("abs(z) = %d, max(x,y) = %d\n", abs_val(z), max_val(x, y))
     stdio.printf("shadow_demo(5) = %d, factor = %d\n", shadow_demo(5), factor)
     stdio.printf("sum_to(10) = %d\n", sum_to(10))
+
+    # void*：任意指针隐式互转（bitcast）
+    xp: t.CInt32 | t.CPtr = c.getadr(x)
+    vstore(xp)                          # i32* -> void*
+    vq: t.CInt32 | t.CPtr = vload()     # void* -> i32*
+    stdio.printf("x via void* = %d\n", c.getval(vq))
+
+    vset(c.getadr(vslot), xp)           # void** 间接写
+    vp2: t.CPtr = c.getval(c.getadr(vslot))
+    vq2: t.CInt32 | t.CPtr = vp2
+    stdio.printf("vslot x = %d\n", c.getval(vq2))
+
+    vstore(0)                           # NULL -> inttoptr
+    vn: t.CPtr = vload()
+    vni: t.CInt32 = vn                  # void* -> int（ptrtoint）
+    stdio.printf("null check = %d\n", vni)
 
     return 0
 
