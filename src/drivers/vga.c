@@ -177,7 +177,7 @@ void vga_init(void) {
         vga_ctxs[i].cursor_enabled = 1;
         vga_ctxs[i].ansi_state = 0;
         vga_ctxs[i].ansi_len = 0;
-        vga_ctxs[i].ansi_fg = VGA_COLOR_LIGHT_GRAY;
+        vga_ctxs[i].ansi_fg = VGA_COLOR_WHITE;   /* 默认前景=内核文字色 */
         vga_ctxs[i].ansi_bg = VGA_COLOR_BLACK;
     }
     outb(0x3D4, 0x0A);
@@ -259,7 +259,7 @@ static void vga_ansi_apply(struct vga_ctx *ctx) {
     for (int i = 0; i < n; ++i) {
         int p = params[i];
         if (p == 0) {                       /* 重置 */
-            fg = VGA_COLOR_LIGHT_GRAY;
+            fg = VGA_COLOR_WHITE;
             bg = VGA_COLOR_BLACK;
         } else if (p >= 30 && p <= 37) {
             fg = vga_ansi_norm[p - 30];
@@ -270,7 +270,7 @@ static void vga_ansi_apply(struct vga_ctx *ctx) {
         } else if (p >= 100 && p <= 107) {
             bg = vga_ansi_bright[p - 100];
         } else if (p == 39) {
-            fg = VGA_COLOR_LIGHT_GRAY;
+            fg = VGA_COLOR_WHITE;
         } else if (p == 49) {
             bg = VGA_COLOR_BLACK;
         }
