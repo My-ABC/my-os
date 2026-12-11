@@ -95,6 +95,13 @@ def main() -> t.CInt32:
         fsum += fi
     stdio.printf("for rev sum = %d\n", fsum)
 
+    # 三元 a if c else b：臂可为调用/嵌套
+    t1: t.CInt32 = abs_val(z) if z >= 0 else -z
+    stdio.printf("ternary abs(z) = %d\n", t1)
+    t2: t.CInt32 = 1 if sum_c > 3 else 2 if sum_c > 1 else 3
+    stdio.printf("nested ternary = %d\n", t2)
+    stdio.printf("max(x,y)+1 = %d\n", (x if x > y else y) + 1)
+
     # void*：任意指针隐式互转（bitcast）
     xp: t.CInt32 | t.CPtr = c.getadr(x)
     vstore(xp)                          # i32* -> void*

@@ -45,6 +45,9 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
         v = gen.builder.load(ptr)
         gen.mark(v, gen.sign_of(ptr))
         return v
+    if isinstance(node, ast.IfExp):
+        from parse import ifexp   # 延迟导入避免 expr<->ifexp 循环
+        return ifexp.visit(node, gen)
     raise ValueError(f'unsupported expr: {ast.dump(node)}')
 
 

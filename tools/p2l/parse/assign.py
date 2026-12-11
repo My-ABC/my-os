@@ -7,10 +7,10 @@ from parse import expr
 if TYPE_CHECKING:
     from generator import GeneratorLLVM
 
-# AugAssign 允许的操作；|= &= ^= //= 之外的算术/移位，位运算先不实现
+# AugAssign 允许的操作；MatMult/Pow 之外的算术/移位/位运算
 _AUG_OK = {'Add', 'Sub', 'Mult', 'Div', 'Mod', 'LShift', 'RShift',
-           'FloorDiv'}
-_AUG_REJECT = {'BitOr', 'BitXor', 'BitAnd', 'MatMult', 'Pow'}
+           'FloorDiv', 'BitOr', 'BitXor', 'BitAnd'}
+_AUG_REJECT = {'MatMult', 'Pow'}
 
 
 def _aug_target(node: ast.AugAssign, gen: 'GeneratorLLVM') -> ir.Value:

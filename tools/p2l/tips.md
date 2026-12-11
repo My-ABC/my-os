@@ -89,7 +89,8 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | `a<b a<=b a>b a>=b a==b a!=b` | 比较，支持链式 `1<x<10`；`is`/`is not` 按 ==/!= |
 | `f(args)` `mod.f(args)` | 调用；外部函数自动 `declare i32 @f(...)` |
 | `and` `or` | ✓ 短路（and→b if a else False；or→True if a else b），链式左结合 |
-| `a if c else b`、f-string、列表/元组/字典 | ✗ |
+| `a if c else b` | ✓ 三元；**分支求值**（两臂只执行一边），phi 汇合；两臂类型按 `_common_ty` 统一，可嵌套 |
+| f-string、列表/元组/字典 | ✗ |
 | `s.field` Attribute | ✗（struct 不存在） |
 
 ### `c.py` 内建
