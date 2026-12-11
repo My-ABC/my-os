@@ -34,6 +34,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.ret_void = False
         self._str_id = 0
         self.loops: list[tuple[ir.Block, ir.Block]] = []  # (continue, break)
+        self.for_targets: list[str] = []   # 外层 for 循环变量名（嵌套警告）
 
     def get(self) -> str:
         # llvmlite 对 void 返回发射裸 `ret`，LLVM 汇编语法要求 `ret void`

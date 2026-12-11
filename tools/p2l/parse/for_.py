@@ -1,4 +1,5 @@
 import ast
+import sys
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
@@ -36,6 +37,10 @@ def visit(node: ast.For, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     if not isinstance(node.target, ast.Name):
         raise ValueError('for target must be a plain name')
     tname = node.target.id
+    if tname in gen.for_targets:
+        print(f"[P2L Warning] Line {node.lineno}: For target '{tname}' "
+              f"reuses an enclosing for-loop variable; the inner loop "
+              f"clobbers the outer counter.", file=sys.stderr)
     ptr = gen._lookup(tname)          # 循环变量必须先声明
     elem_ty = ptr.type.pointee
     if not isinstance(elem_ty, ir.IntType):
@@ -68,8 +73,10 @@ def visit(node: ast.For, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
 
     # continue -> incr（自增后再判条件），break -> end
     gen.loops.append((incr_bb, end_bb))
+    gen.for_targets.append(tname)
     gen.builder.position_at_end(body_bb)
     _body(node.body, gen)
+    gen.for_targets.pop()
     gen.loops.pop()
     if not gen.builder.block.is_terminated:
         gen.builder.branch(incr_bb)
