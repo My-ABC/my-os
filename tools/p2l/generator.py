@@ -4,8 +4,8 @@ import re
 from llvmlite import ir
 
 from parse import (assign, declare, define_, expr, exprstmt, for_,
-                   functiondef, if_, import_, module, return_, while_,
-                   with_)
+                   functiondef, if_, import_, importfrom, module,
+                   return_, while_, with_)
 
 I32 = ir.IntType(32)
 
@@ -20,8 +20,18 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.module.data_layout = \
             'e-m:e-p:32:32-f64:32:64-i64:64-i128:128-n8:16:32-S128'
         self.imports: set[str] = set()
+        self.src_dir: str = '.'                     # from-import 模块解析根
+        self.cur_file: str = ''                     # 当前编译文件（star-import 排除自身）
         self.macros: dict[str, int] = {}             # c.Define 整型常量
         self.funcs: dict[str, ir.Function] = {}      # 本文件定义的函数
+        self.imported_funcs: dict[str, ir.Function] = {}  # from-import 的 typed extern
+        self.sym_funcs: dict[str, ir.Function] = {}   # LLVM 符号名 -> extern declare（别名去重）
+        # import m [as x] 的限定名导出：'x.f' -> declare @"f" 等
+        self.qual_funcs: dict[str, ir.Function] = {}
+        self.qual_globals: dict[str, ir.GlobalVariable] = {}
+        self.qual_signs: dict[str, bool] = {}
+        self.qual_macros: dict[str, int] = {}
+        self.qual_mods: set[str] = set()   # 已解析本地文件的模块绑定名
         self.func_params: dict[str, list[str]] = {}  # 函数形参名（kwargs 用）
         self.ext: dict[str, ir.Function] = {}        # 外部声明（vararg）
         self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
@@ -108,6 +118,18 @@ class GeneratorLLVM(ast.NodeVisitor):
             ptr = self.builder.gep(base, [idx])
             self.mark(ptr, self.sign_of(base))
             return ptr
+        if isinstance(node, ast.Attribute) \
+                and isinstance(node.value, ast.Name) \
+                and node.value.id in self.imports:
+            # m.g = v：模块限定全局变量可写
+            q = f'{node.value.id}.{node.attr}'
+            g = self.qual_globals.get(q)
+            if g is not None:
+                return g
+            if node.value.id in self.qual_mods:
+                raise ValueError(
+                    f"module '{node.value.id}' has no name "
+                    f"'{node.attr}'")
         raise ValueError(f'unsupported lvalue: {ast.dump(node)}')
 
     # ---------- 类型转换 ----------
@@ -145,6 +167,9 @@ class GeneratorLLVM(ast.NodeVisitor):
 
     def visit_Import(self, node: ast.Import) -> 'GeneratorLLVM':
         return import_.visit(node, self)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> 'GeneratorLLVM':
+        return importfrom.visit(node, self)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> 'GeneratorLLVM':
         return functiondef.visit(node, self)

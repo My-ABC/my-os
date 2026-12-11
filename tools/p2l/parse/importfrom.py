@@ -1,0 +1,327 @@
+import ast
+import os
+import sys
+from typing import TYPE_CHECKING
+from llvmlite import ir
+
+from parse import ctype, functiondef
+
+if TYPE_CHECKING:
+    from generator import GeneratorLLVM
+
+
+# from M import a, b / from M import *
+#
+# M 解析为 src_dir 下的 .py 文件（a.b -> a/b.py）。找到则解析其顶层
+# 定义，把公共名字绑定到当前作用域：
+#   def f(...)      -> typed extern 声明（linker 与定义方 .o 解析）
+#   x: t.CXxx      -> external global 声明
+#   x: c.Define    -> 宏常量
+#   import m        -> 模块名（m.f() 属性调用可用）
+#   @c.Static 的 def -> 不导出，import 它报错
+# 找不到 M.py 时按外部/内建模块处理：名字留待裸符号解析
+# （调用走 ext_decl），不产生任何代码。
+
+def visit(node: ast.ImportFrom, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
+    mod = node.module or ''
+    base = gen.src_dir
+    if node.level:
+        # from . import x / from .c import x：相对当前文件目录
+        base = os.path.abspath(os.path.join(
+            gen.src_dir, *(['..'] * (node.level - 1))))
+        if mod == '':
+            # from . import a, b / from . import *：名字是子模块
+            for a in node.names:
+                if a.name == '*':
+                    _star_modules(base, gen)
+                    continue
+                path = _find_module(a.name, gen, base)
+                bound = a.asname or a.name
+                if path is None:
+                    raise ValueError(
+                        f"cannot resolve relative import '{a.name}'")
+                gen.imports.add(bound)
+                _register_module(bound, path, gen)
+            return gen
+    path = _find_module(mod, gen, base)
+    if path is None:
+        if any(a.name == '*' for a in node.names):
+            raise ValueError(f"from {mod} import *: module not found")
+        return gen
+    syms = _collect(path, gen, set())
+    for a in node.names:
+        if a.name == '*':
+            for name, (kind, obj) in syms.items():
+                if name.startswith('_'):
+                    continue
+                _bind(name, name, kind, obj, gen, mod)
+        else:
+            if a.name not in syms:
+                raise ValueError(
+                    f"module '{mod}' has no exported name '{a.name}'")
+            kind, obj = syms[a.name]
+            _bind(a.name, a.asname or a.name, kind, obj, gen, mod)
+    return gen
+
+
+def _find_module(mod: str, gen: 'GeneratorLLVM',
+                 base: str | None = None) -> str | None:
+    # 先按 base（模块自身目录）解析，再回退 src_dir——支持包布局
+    # 下 a/lib.py 里 `import c` 找到 a/c.py，也兼容 `import a.c`
+    rel = mod.replace('.', '/') + '.py'
+    for d in (base, gen.src_dir):
+        if not d:
+            continue
+        path = os.path.join(d, rel)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _is_define(stmt: ast.AnnAssign) -> bool:
+    ann = stmt.annotation
+    return (isinstance(ann, ast.Attribute) and ann.attr == 'Define'
+            and isinstance(ann.value, ast.Name) and ann.value.id == 'c')
+
+
+def _is_static(stmt: ast.FunctionDef) -> bool:
+    for d in stmt.decorator_list:
+        if (isinstance(d, ast.Attribute) and d.attr == 'Static'
+                and isinstance(d.value, ast.Name) and d.value.id == 'c'):
+            return True
+    return False
+
+
+def _collect(path: str, gen: 'GeneratorLLVM',
+             seen: set[str]) -> dict[str, tuple[str, object]]:
+    # 收集模块顶层公共名字 -> (kind, payload)；递归处理其自身
+    # 的 from-import（再导出）。seen 防循环。
+    real = os.path.realpath(path)
+    if real in seen:
+        return {}
+    seen.add(real)
+    base = os.path.dirname(real)   # 本模块自身目录（相对导入基准）
+    with open(path) as f:
+        tree = ast.parse(f.read(), filename=path)
+    out: dict[str, tuple[str, object]] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.FunctionDef):
+            if not _is_static(stmt):
+                out[stmt.name] = ('func', stmt)
+        elif isinstance(stmt, ast.AnnAssign) \
+                and isinstance(stmt.target, ast.Name):
+            kind = 'define' if _is_define(stmt) else 'global'
+            out[stmt.target.id] = (kind, stmt)
+        elif isinstance(stmt, ast.Import):
+            for a in stmt.names:
+                bound = a.asname or a.name.split('.')[0]
+                # 记录解析后的路径（包内 import c -> a/c.py），
+                # 解析不到退回模块名由绑定方再解析
+                p = _find_module(a.name, gen, base)
+                out[bound] = ('module', p if p else a.name)
+        elif isinstance(stmt, ast.ImportFrom):
+            # 嵌套 from-import：相对被收集文件自身目录解析，
+            # level>0 同样支持（from .c import x / from . import c）
+            nbase = base
+            if stmt.level:
+                nbase = os.path.abspath(os.path.join(
+                    base, *(['..'] * (stmt.level - 1))))
+            if not stmt.module:
+                # from . import c：名字是子模块
+                for a in stmt.names:
+                    if a.name == '*':
+                        continue
+                    p = _find_module(a.name, gen, nbase)
+                    if p is not None:
+                        out[a.asname or a.name] = ('module', p)
+                continue
+            sub = _find_module(stmt.module, gen, nbase)
+            if sub is not None:
+                subsyms = _collect(sub, gen, seen)
+                for a in stmt.names:
+                    if a.name == '*':
+                        for n, so in subsyms.items():
+                            if not n.startswith('_'):
+                                out.setdefault(n, so)
+                    elif a.name in subsyms:
+                        out[a.asname or a.name] = subsyms[a.name]
+    return out
+
+
+def _warn(msg: str) -> None:
+    print(f'[P2L Warning] {msg}', file=sys.stderr)
+
+
+def _bind(name: str, local: str, kind: str, obj: object,
+          gen: 'GeneratorLLVM', mod: str) -> None:
+    if kind == 'func':
+        _bind_func(name, local, obj, gen, mod)
+    elif kind == 'global':
+        _bind_global(name, local, obj, gen, mod)
+    elif kind == 'define':
+        _bind_define(name, local, obj, gen, mod)
+    else:  # module（obj 为模块名或已解析路径）
+        gen.imports.add(local)
+        # 再导出的本地模块：同步注册限定名（m.f() 可用 typed 调用）
+        sub = obj if isinstance(obj, str) and os.path.isfile(obj) \
+            else _find_module(str(obj), gen)
+        if sub is not None:
+            _register_module(local, sub, gen)
+
+
+def _star_modules(base: str, gen: 'GeneratorLLVM') -> None:
+    # from . import *：当前目录所有 .py 兄弟模块注册为限定导出
+    # （helpers.f() 形式；不绑裸名）。跳过自身与 _ 开头文件。
+    cur = os.path.abspath(gen.cur_file) if gen.cur_file else ''
+    for fn in sorted(os.listdir(base)):
+        if not fn.endswith('.py') or fn.startswith('_'):
+            continue
+        path = os.path.join(base, fn)
+        if cur and os.path.abspath(path) == cur:
+            continue
+        bound = fn[:-3]
+        gen.imports.add(bound)
+        _register_module(bound, path, gen)
+
+
+def _register_module(bound: str, path: str,
+                     gen: 'GeneratorLLVM') -> None:
+    # import m [as x]：把 m.py 的公共名字注册为 'x.name' 限定符，
+    # 不绑定裸名（Python 语义：只能通过模块对象访问）。
+    gen.qual_mods.add(bound)
+    for name, (kind, obj) in _collect(path, gen, set()).items():
+        if name.startswith('_'):
+            continue
+        q = f'{bound}.{name}'
+        if kind == 'func':
+            _bind_qual_func(q, name, obj, gen)
+        elif kind == 'global':
+            _bind_qual_global(q, name, obj, gen)
+        elif kind == 'define':
+            v = obj.value
+            if isinstance(v, ast.Constant) and isinstance(v.value, int):
+                gen.qual_macros[q] = v.value
+
+
+def _bind_qual_func(q: str, name: str, node: ast.FunctionDef,
+                    gen: 'GeneratorLLVM') -> None:
+    # q = 'm.f'（限定名），name = LLVM 符号名
+    try:
+        ret_ir, _, ret_sign, param_tys, param_infos = \
+            functiondef._signature(node)
+    except Exception:
+        return   # 签名非法的函数由定义方编译时报错
+    fty = ir.FunctionType(ret_ir, param_tys)
+    existing = gen.sym_funcs.get(name)
+    if existing is not None:
+        if str(existing.function_type) != str(fty):
+            raise ValueError(
+                f"conflicting import of '{name}': "
+                f'{existing.function_type} vs {fty}')
+        fn = existing
+    else:
+        if name in gen.funcs or name in gen.ext:
+            _warn(f"qualified '{q}' skipped: symbol '{name}' "
+                  f'conflicts with a local definition')
+            return
+        fn = ir.Function(gen.module, fty, name)
+        gen.sym_funcs[name] = fn
+    gen.qual_funcs[q] = fn
+    gen.func_params[q] = [p[0] for p in param_infos]
+    gen.func_sign[q] = ret_sign
+
+
+def _bind_qual_global(q: str, name: str, node: ast.AnnAssign,
+                      gen: 'GeneratorLLVM') -> None:
+    ty, sign = ctype.ir_type_sign(node.annotation)
+    if isinstance(ty, ir.VoidType):
+        return
+    existing = gen.module.globals.get(name)
+    if existing is not None and existing.initializer is not None:
+        _warn(f"qualified '{q}' skipped: global '{name}' "
+              f'conflicts with a local definition')
+        return
+    g = existing if existing is not None else \
+        ir.GlobalVariable(gen.module, ty, name)
+    if existing is None:
+        g.linkage = 'external'
+    gen.qual_globals[q] = g
+    gen.qual_signs[q] = sign
+
+
+def _bind_func(name: str, local: str, node: ast.FunctionDef,
+               gen: 'GeneratorLLVM', mod: str) -> None:
+    # LLVM 符号名恒为原名 name；local 是本地绑定名（支持 as 别名）
+    if local in gen.funcs:
+        _warn(f"imported '{name}' from '{mod}' shadowed by local "
+              f"definition of '{local}'")
+        return
+    try:
+        ret_ir, _, ret_sign, param_tys, param_infos = \
+            functiondef._signature(node)
+    except Exception as e:
+        raise ValueError(
+            f"cannot import '{name}' from '{mod}': {e}") from e
+    fty = ir.FunctionType(ret_ir, param_tys)
+    existing = gen.sym_funcs.get(name)
+    if existing is not None:
+        if str(existing.function_type) != str(fty):
+            raise ValueError(
+                f"conflicting import of '{name}': "
+                f'{existing.function_type} vs {fty}')
+        gen.imported_funcs[local] = existing   # 别名复用同一 declare
+    else:
+        if name in gen.funcs or name in gen.ext:
+            raise ValueError(
+                f"imported symbol '{name}' conflicts with a local "
+                f"definition/declaration")
+        fn = ir.Function(gen.module, fty, name)  # declare only
+        gen.sym_funcs[name] = fn
+        gen.imported_funcs[local] = fn
+    gen.func_params[local] = [p[0] for p in param_infos]
+    gen.func_sign[local] = ret_sign
+
+
+def _bind_global(name: str, local: str, node: ast.AnnAssign,
+                 gen: 'GeneratorLLVM', mod: str) -> None:
+    ty, sign = ctype.ir_type_sign(node.annotation)
+    if isinstance(ty, ir.VoidType):
+        raise ValueError(
+            f"cannot import '{name}' from '{mod}': void type")
+    scope = gen.vars[-1]
+    if local in scope:
+        old = scope[local]
+        # 同一 extern 的重复导入（named + star）-> 静默跳过
+        if isinstance(old, ir.GlobalVariable) and old.initializer is None:
+            return
+        _warn(f"imported global '{name}' from '{mod}' shadowed by "
+              f"local '{local}'")
+        return
+    # LLVM 符号名恒为原名 name
+    existing = gen.module.globals.get(name)
+    if existing is not None:
+        if existing.initializer is not None:
+            raise ValueError(
+                f"imported global '{name}' conflicts with a local "
+                f"definition")
+        g = existing                      # 复用已有 extern 声明
+    else:
+        g = ir.GlobalVariable(gen.module, ty, name)
+        g.linkage = 'external'
+    scope[local] = g
+    gen.signs[-1][local] = sign
+    gen.vtypes[-1][local] = ty
+    gen.mark(g, sign)
+
+
+def _bind_define(name: str, local: str, node: ast.AnnAssign,
+                 gen: 'GeneratorLLVM', mod: str) -> None:
+    v = node.value
+    if not (isinstance(v, ast.Constant)
+            and isinstance(v.value, int)):
+        raise ValueError(
+            f"cannot import '{name}' from '{mod}': "
+            f'c.Define requires int constant')
+    if local in gen.macros and gen.macros[local] != v.value:
+        _warn(f"macro '{local}' redefined by import from '{mod}'")
+    gen.macros[local] = v.value

@@ -11,6 +11,22 @@ if TYPE_CHECKING:
 I32 = ir.IntType(32)
 
 
+def _linkage(node: ast.FunctionDef) -> str:
+    # @c.Static -> internal（不导出）；@c.Extern/无装饰器 -> external
+    linkage = 'external'
+    for d in node.decorator_list:
+        ok = (isinstance(d, ast.Attribute)
+              and isinstance(d.value, ast.Name) and d.value.id == 'c'
+              and d.attr in ('Static', 'Extern'))
+        if not ok:
+            raise ValueError(
+                f"{node.name}: unsupported decorator "
+                f'{ast.dump(d)} (only @c.Static / @c.Extern)')
+        if d.attr == 'Static':
+            linkage = 'internal'
+    return linkage
+
+
 def _signature(node: ast.FunctionDef):
     # 返回 (ret_ir, ret_void, ret_sign, param_tys, param_infos)
     a: ast.arguments = node.args
@@ -85,6 +101,7 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
                          node.name)
         gen.funcs[node.name] = fn
         gen.func_params[node.name] = [p[0] for p in param_infos]
+    fn.linkage = _linkage(node)
     entry = fn.append_basic_block('entry')
     gen.builder = ir.IRBuilder(entry)
     gen.in_func = True

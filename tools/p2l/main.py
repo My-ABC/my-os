@@ -1,5 +1,6 @@
 # python version >= 3.12
 import sys
+import os
 if sys.version_info < (3, 12):
     raise RuntimeError("Python version must be >= 3.12")
 import ast
@@ -25,6 +26,8 @@ def main():
             source_code = f.read()
         tree = ast.parse(source_code)
         generator = GeneratorLLVM()
+        generator.src_dir = os.path.dirname(os.path.abspath(python_file_path))
+        generator.cur_file = os.path.abspath(python_file_path)
         generator.visit(tree)
         generated_code = generator.get()
 

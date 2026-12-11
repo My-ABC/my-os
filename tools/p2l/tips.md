@@ -10,7 +10,53 @@ import stdio         # 库模块：只用于调用时剥离前缀 stdio.printf -
 import console       # 同上
 ```
 
-`import xxx` 不产生任何代码，只登记模块名；`import a.b` 点分名不支持。
+`import xxx` 不产生任何代码，只登记模块名。
+
+包布局支持：`a/lib.py`、`a/c.py`、`main.py` 同级时——
+
+```python
+import a.lib as lib        # lib.quad() typed 调用
+import a.c as c            # c.triple()
+from a.lib import quad     # from 也支持点分路径
+from a.c import BASE       # 宏/全局/函数都行
+```
+
+模块内部也支持相对导入（`a/lib.py` 里）：
+
+```python
+from .c import BASE        # 相对当前文件目录 -> a/c.py
+from . import c as cc      # cc.triple() 限定调用
+from . import *            # 当前目录所有 .py 模块注册为限定导出
+import c                   # 先按自身目录找 a/c.py，再回退根目录
+```
+
+`import m` / `import m as x`：若 `m.py`（`a.b` -> `a/b.py`）存在，
+其公共名字注册为 **`x.name` 限定导出**——`x.f()` 是 typed 调用、
+`x.g` 可读写全局、`x.MACRO` 宏内联、`x.hidden`（@c.Static）报错
+"module has no function"；**裸名不绑定**（`import helpers as h`
+后 `helpers.add` 报错，只能用 `h.add`）。`m.py` 不存在时（stdio 等）
+`m.f()` 照旧剥前缀走 vararg extern。
+
+### 模块导入（from）
+
+```python
+from helpers import add, counter   # helpers.py 与本文件同目录
+from helpers import *              # 导入全部公共名字
+from helpers import add as plus    # as 别名
+```
+
+- `from M import ...` 把 `M.py`（`a.b` -> `a/b.py`）的顶层公共名字
+  绑定到当前作用域；`M.py` 不存在时按外部模块处理（名字走裸符号，
+  调用仍是 vararg 声明）
+- **函数** → typed `declare`（跨 .o 链接，带 arity 检查/coerce/kwargs）；
+  **全局变量** → `external global`；**`c.Define`** → 宏常量内联；
+  **`import m`** → 模块名再导出（`m.f()` 可用）
+- 函数**默认导出**（external）；`@c.Static` 装饰器 → internal
+  linkage，不可被 import（`from m import static_fn` 报错）；
+  `@c.Extern` 显式导出（等同默认）。其它装饰器报错
+- 全局变量无 static 概念（Python 语法无法装饰赋值），总是导出
+- 限制：扁平命名空间——两个模块导出同名符号会在链接期冲突；
+  `from m import f` 与本地 `def f` 同名时时本地定义优先（警告）
 
 ### 声明与宏
 
@@ -77,9 +123,9 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | `while cond:` | ✓ 仅函数内；`else` 子句不支持；alloca 提升到入口块 |
 | `for i in range(...)` | ✓ 仅函数内；循环变量须先声明；`else` 不支持 |
 | `break` / `continue` | ✓ 仅循环内（可嵌套，作用于最内层） |
-| `x += 1` 等 AugAssign | ✓ `+= -= *= /= %= <<= >>= //=`（`//=` 同 `/` 走 sdiv）；`\|= &= ^=` 待实现 |
+| `x += 1` 等 AugAssign | ✓ `+= -= *= /= %= <<= >>= //= |= &= ^=`（`//=` 同 `/` 走 sdiv） |
 | `a = b = 1` 多目标、元组解包 | ✗ |
-| `from x import y`、`assert`、`try`、`del`、`global` | ✗ |
+| `assert`、`try`、`del`、`global` | ✗ |
 
 ### 表达式
 

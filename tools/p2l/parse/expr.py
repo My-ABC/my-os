@@ -45,6 +45,23 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
         v = gen.builder.load(ptr)
         gen.mark(v, gen.sign_of(ptr))
         return v
+    if isinstance(node, ast.Attribute):
+        # m.NAME：import 的模块限定全局变量 / c.Define 宏
+        if isinstance(node.value, ast.Name) and node.value.id in gen.imports:
+            q = f'{node.value.id}.{node.attr}'
+            if q in gen.qual_macros:
+                return ir.Constant(I32, gen.qual_macros[q])
+            g = gen.qual_globals.get(q)
+            if g is not None:
+                assert gen.builder is not None
+                v = gen.builder.load(g)
+                gen.mark(v, gen.qual_signs.get(q, False))
+                return v
+            if node.value.id in gen.qual_mods:
+                raise ValueError(
+                    f"module '{node.value.id}' has no name "
+                    f"'{node.attr}'")
+        raise ValueError(f'unsupported expr: {ast.dump(node)}')
     if isinstance(node, ast.IfExp):
         from parse import ifexp   # 延迟导入避免 expr<->ifexp 循环
         return ifexp.visit(node, gen)
@@ -86,6 +103,13 @@ def _unary(node: ast.UnaryOp, gen: 'GeneratorLLVM') -> ir.Value:
         return v
     if isinstance(node.op, ast.USub):
         r = _neg(v, gen)
+        gen.mark(r, gen.sign_of(v))
+        return r
+    if isinstance(node.op, ast.Invert):
+        # ~x == x ^ -1（按位取反）；浮点不支持
+        if not isinstance(v.type, ir.IntType):
+            raise ValueError('~ only supports integer types')
+        r = gen.builder.xor(v, ir.Constant(v.type, -1))
         gen.mark(r, gen.sign_of(v))
         return r
     if isinstance(node.op, ast.Not):
@@ -314,13 +338,25 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     elif (isinstance(func, ast.Attribute)
             and isinstance(func.value, ast.Name)
             and func.value.id in gen.imports):
-        fname = func.attr
+        # m.f()：本地模块有 typed declare 用 'm.f'；已解析模块的
+        # 未知属性报错；未解析模块（stdio 等）剥前缀走 ext
+        qname = f'{func.value.id}.{func.attr}'
+        if qname in gen.qual_funcs:
+            fname = qname
+        elif func.value.id in gen.qual_mods:
+            raise ValueError(
+                f"module '{func.value.id}' has no function "
+                f"'{func.attr}'")
+        else:
+            fname = func.attr
     else:
         raise ValueError(f'unsupported call target: {ast.dump(func)}')
 
     pos_args = [_arg_value(a, gen) for a in node.args]
-    if fname in gen.funcs:
-        fn = gen.funcs[fname]
+    known = (gen.funcs.get(fname) or gen.imported_funcs.get(fname)
+             or gen.qual_funcs.get(fname))
+    if known is not None:
+        fn = known
         sig = fn.function_type.args
         if node.keywords:
             args = _apply_kwargs(fname, pos_args, node.keywords,

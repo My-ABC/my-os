@@ -18,9 +18,7 @@ def _aug_target(node: ast.AugAssign, gen: 'GeneratorLLVM') -> ir.Value:
     assert gen.builder is not None
     if isinstance(node.target, ast.Name):
         return gen._lookup(node.target.id)
-    if isinstance(node.target, ast.Subscript):
-        return gen.lvalue_ptr(node.target)
-    raise ValueError(f'unsupported augassign target: {ast.dump(node.target)}')
+    return gen.lvalue_ptr(node.target)   # Subscript / m.g
 
 
 def visit_augassign(node: ast.AugAssign,
@@ -54,10 +52,9 @@ def visit(node: ast.Assign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     val = expr.emit(node.value, gen)
     if isinstance(target, ast.Name):
         gen._store_name(target.id, val)
-    elif isinstance(target, ast.Subscript):
+    else:
+        # Subscript / m.g：lvalue_ptr 统一处理
         ptr = gen.lvalue_ptr(target)
         elem_ty = ptr.type.pointee
         gen.builder.store(gen.coerce(val, elem_ty), ptr)
-    else:
-        raise ValueError(f'unsupported assign target: {ast.dump(target)}')
     return gen
