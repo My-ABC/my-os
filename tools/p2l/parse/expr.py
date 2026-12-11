@@ -320,6 +320,12 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     args = [_arg_value(a, gen) for a in node.args]
     if fname in gen.funcs:
         fn = gen.funcs[fname]
+        sig = fn.function_type.args
+        if len(args) != len(sig):
+            raise ValueError(
+                f'{fname}: expected {len(sig)} argument(s), '
+                f'got {len(args)}')
+        args = [gen.coerce(a, t) for a, t in zip(args, sig)]
     else:
         fn = ext_decl(fname, gen)
     res = gen.builder.call(fn, args, '')

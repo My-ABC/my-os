@@ -42,8 +42,11 @@ class GeneratorLLVM(ast.NodeVisitor):
                 and node.value.value is Ellipsis:
             return
         # 当前块已终止（return/break/continue/双分支 if 后）则后续
-        # 语句是死代码，跳过——避免在终止指令后追加指令产生坏 IR
-        if (self.builder is not None and self.builder.block is not None
+        # 语句是死代码，跳过——避免在终止指令后追加指令产生坏 IR。
+        # 仅函数内生效：模块级语句（如下一个函数定义）不受上一
+        # 个函数 return 的影响。
+        if (self.in_func and self.builder is not None
+                and self.builder.block is not None
                 and self.builder.block.is_terminated):
             return
         self.visit(node)

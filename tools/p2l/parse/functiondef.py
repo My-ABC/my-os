@@ -1,4 +1,5 @@
 import ast
+import sys
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
@@ -10,28 +11,91 @@ if TYPE_CHECKING:
 I32 = ir.IntType(32)
 
 
-def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
+def _signature(node: ast.FunctionDef):
+    # 返回 (ret_ir, ret_void, ret_sign, param_tys, param_infos)
     a: ast.arguments = node.args
-    if (a.posonlyargs or a.args or a.kwonlyargs
-            or a.vararg or a.kwarg or a.defaults or a.kw_defaults):
-        raise ValueError(f'{node.name}: parameters not supported yet')
+    if (a.kwonlyargs or a.vararg or a.kwarg
+            or a.defaults or a.kw_defaults):
+        raise ValueError(
+            f'{node.name}: only plain positional parameters supported')
+    params = a.posonlyargs + a.args
+    for p in params:
+        if p.annotation is None:
+            raise ValueError(
+                f"{node.name}: parameter '{p.arg}' needs a type annotation")
 
     if node.returns is None:
         ret_ir = ir.VoidType()
-        gen.ret_void = True
-        gen.func_sign[node.name] = False
+        ret_sign = False
+        ret_void = True
     else:
         ret_ir, ret_sign = ctype.ir_type_sign(node.returns)
-        gen.ret_void = False
-        gen.func_sign[node.name] = ret_sign
-    gen.ret_ty = ret_ir if not gen.ret_void else I32
+        ret_void = False
 
-    fn = ir.Function(gen.module, ir.FunctionType(ret_ir, []), node.name)
-    gen.funcs[node.name] = fn
+    param_tys: list[ir.Type] = []
+    param_infos: list[tuple[str, ir.Type, bool]] = []
+    for p in params:
+        ty, sign = ctype.ir_type_sign(p.annotation)
+        param_tys.append(ty)
+        param_infos.append((p.arg, ty, sign))
+    return ret_ir, ret_void, ret_sign, param_tys, param_infos
+
+
+def predeclare(node: ast.Module, gen: 'GeneratorLLVM') -> None:
+    # 预扫描模块级 def：先按签名登记 ir.Function（无 body 的声明），
+    # 使函数体之前的调用点也能拿到真实签名（arity 检查 + coerce）。
+    # 签名非法的 def 跳过——visit 时会给出正式错误。
+    for stmt in node.body:
+        if not isinstance(stmt, ast.FunctionDef):
+            continue
+        try:
+            ret_ir, _, ret_sign, param_tys, _ = _signature(stmt)
+        except Exception:
+            continue
+        if stmt.name in gen.funcs or stmt.name in gen.ext:
+            continue
+        gen.funcs[stmt.name] = ir.Function(
+            gen.module, ir.FunctionType(ret_ir, param_tys), stmt.name)
+        gen.func_sign[stmt.name] = ret_sign
+
+
+def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
+    if gen.in_func:
+        raise ValueError(f'{node.name}: nested functions not supported')
+    ret_ir, ret_void, ret_sign, param_tys, param_infos = _signature(node)
+
+    gen.ret_void = ret_void
+    gen.func_sign[node.name] = ret_sign
+    gen.ret_ty = ret_ir if not ret_void else I32
+
+    existing = gen.funcs.get(node.name)
+    if existing is not None:
+        if existing.blocks:
+            raise ValueError(f'{node.name}: redefinition')
+        fn = existing  # 预声明的函数：补 entry block 变定义
+    else:
+        fn = ir.Function(gen.module, ir.FunctionType(ret_ir, param_tys),
+                         node.name)
+        gen.funcs[node.name] = fn
     entry = fn.append_basic_block('entry')
     gen.builder = ir.IRBuilder(entry)
     gen.in_func = True
     gen.enter_scope()
+    # 参数 -> entry alloca + store：与普通变量同构（可赋值、可 byref）。
+    # entry 块此刻为空，alloca/store 自然成为首批指令。
+    for arg, (pname, ty, sign) in zip(fn.args, param_infos):
+        for outer in reversed(gen.vars[:-1]):
+            if pname in outer:
+                print(f"[P2L Warning] Line {node.lineno}: Parameter "
+                      f"'{pname}' shadows an outer variable.",
+                      file=sys.stderr)
+                break
+        alloca = gen.builder.alloca(ty, name=pname)
+        gen.builder.store(gen.coerce(arg, ty), alloca)
+        gen.vars[-1][pname] = alloca
+        gen.signs[-1][pname] = sign
+        gen.vtypes[-1][pname] = ty
+        gen.mark(alloca, sign)
     for stmt in node.body:
         gen._stmt(stmt)
     gen.leave_scope()

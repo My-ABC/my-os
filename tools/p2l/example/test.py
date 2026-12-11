@@ -4,6 +4,21 @@ import stdio # type: ignore
 true: c.Define = 1
 false: c.Define = 0
 
+factor: t.CInt32 = 7
+
+def abs_val(v: t.CInt32) -> t.CInt32:
+    if v < 0:
+        return -v
+    return v
+
+def max_val(a: t.CInt32, b: t.CInt32) -> t.CInt32:
+    if a > b:
+        return a
+    return b
+
+def shadow_demo(factor: t.CInt32) -> t.CInt32:
+    return factor + factor
+
 def main() -> t.CInt32:
     x: t.CInt32
     y: t.CInt32
@@ -54,4 +69,16 @@ def main() -> t.CInt32:
 
     stdio.printf("%d\n", s)
 
+    stdio.printf("abs(z) = %d, max(x,y) = %d\n", abs_val(z), max_val(x, y))
+    stdio.printf("shadow_demo(5) = %d, factor = %d\n", shadow_demo(5), factor)
+    stdio.printf("sum_to(10) = %d\n", sum_to(10))
+
     return 0
+
+def sum_to(n: t.CInt32) -> t.CInt32:
+    total: t.CInt32 = 0
+    i: t.CInt32 = 0
+    while i <= n:
+        total += i
+        i += 1
+    return total
