@@ -166,7 +166,7 @@ test-libmyc: build
 
 # Lean 4 (Lake) 测试工程：test/lean/
 test-lean:
-	cd test/lean && lake exe myos-mem-test
+	cd test/lean && PATH="$(HOME)/.elan/bin:$$PATH" lake exe myos-mem-test
 
 # p2l 转译器：Python 子语法 -> LLVM IR（LLVM 14 语法，配 llc-14 使用）
 # 用法: make p2l IN=tools/p2l/example/test.py [OUT=build/test.ll]
