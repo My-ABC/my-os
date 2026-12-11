@@ -30,12 +30,15 @@ def _signature(node: ast.FunctionDef):
         ret_void = True
     else:
         ret_ir, ret_sign = ctype.ir_type_sign(node.returns)
-        ret_void = False
+        ret_void = isinstance(ret_ir, ir.VoidType)
 
     param_tys: list[ir.Type] = []
     param_infos: list[tuple[str, ir.Type, bool]] = []
     for p in params:
         ty, sign = ctype.ir_type_sign(p.annotation)
+        if isinstance(ty, ir.VoidType):
+            raise ValueError(
+                f"{node.name}: parameter '{p.arg}' cannot be void")
         param_tys.append(ty)
         param_infos.append((p.arg, ty, sign))
     return ret_ir, ret_void, ret_sign, param_tys, param_infos
@@ -45,14 +48,17 @@ def predeclare(node: ast.Module, gen: 'GeneratorLLVM') -> None:
     # 预扫描模块级 def：先按签名登记 ir.Function（无 body 的声明），
     # 使函数体之前的调用点也能拿到真实签名（arity 检查 + coerce）。
     # 签名非法的 def 跳过——visit 时会给出正式错误。
+    seen: set[str] = set()
     for stmt in node.body:
         if not isinstance(stmt, ast.FunctionDef):
             continue
+        if stmt.name in seen or stmt.name in gen.funcs \
+                or stmt.name in gen.ext:
+            raise ValueError(f'{stmt.name}: redefinition')
+        seen.add(stmt.name)
         try:
             ret_ir, _, ret_sign, param_tys, _ = _signature(stmt)
         except Exception:
-            continue
-        if stmt.name in gen.funcs or stmt.name in gen.ext:
             continue
         gen.funcs[stmt.name] = ir.Function(
             gen.module, ir.FunctionType(ret_ir, param_tys), stmt.name)

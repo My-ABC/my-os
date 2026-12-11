@@ -26,6 +26,11 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
 - 类型：`t.CInt8/16/32/64`、`t.CUInt8/16/32/64`、`t.CChar`、`t.CShort`、
   `t.CInt`、`t.CLong`、`t.CLongLong`、`t.CUChar`、`t.CUShort`、`t.CUInt`、
   `t.CULong`、`t.CULongLong`、`t.CFloat`、`t.CDouble`，`| t.CPtr` 加指针
+- `t.CVoid`：仅作返回注解（`-> t.CVoid` 等价于省略）；
+  `t.CVoid | t.CPtr` = `void*`（LLVM `i8*`），可继续叠 `CPtr` 得 `void**`
+- **裸 `t.CPtr` = `void*`**（`i8*`）；`t.CPtr | t.CPtr` = `void**`
+- 指针互转/与整数互转自动 coerce（`bitcast`/`inttoptr`/`ptrtoint`），
+  如 `i32*` 赋给 `void*`、`p = 0` 当 NULL
 - **数组不支持**（`t.CArray`/`t.CArrayN` 报错，待实现）
 - 模块级初始化必须是常量
 - `c.Define` 只能用于模块级整型常量：不能放表达式、不能在函数内
@@ -38,6 +43,9 @@ def main() -> t.CInt32:    # 无参；-> 注解即返回类型，省略 = void
     ...
     return expr            # 可省（自动补 return 0 / void）
 
+def hello() -> t.CVoid:    # t.CVoid 等价于省略返回注解
+    ...
+
 def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注解
     return a + b
 ```
@@ -49,6 +57,8 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 - 调用按位置传参，实参类型自动 coerce 到形参类型；个数不匹配报错
 - 递归调用支持；**函数可先调用后定义**（编译前会按签名预声明，
   前向调用同样做 arity 检查和类型转换）
+- **同名 def 重复定义报 `redefinition` 错误**（预扫描阶段即拒绝；
+  以后做重载时再放开）
 
 ### 语句
 

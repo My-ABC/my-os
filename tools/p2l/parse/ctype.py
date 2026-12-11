@@ -23,6 +23,13 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
     if ann is None:
         raise ValueError('void return uses ir.VoidType, not ir_type')
 
+    # t.CVoid 裸注解 -> VoidType（仅作返回类型合法；参数/变量由
+    # 各调用点拒绝）
+    if (isinstance(ann, ast.Attribute)
+            and isinstance(ann.value, ast.Name) and ann.value.id == 't'
+            and ann.attr == 'CVoid'):
+        return ir.VoidType(), False
+
     parts: list[ast.expr] = []
 
     def flat(n: ast.expr) -> None:
@@ -37,13 +44,14 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
     base: ir.Type | None = None
     sign = False
     n_ptr = 0
+    void_base = False   # t.CVoid 作为基类型 -> void*（LLVM 用 i8* 表示）
     for p in parts:
         if not (isinstance(p, ast.Attribute)
                 and isinstance(p.value, ast.Name) and p.value.id == 't'):
             raise ValueError(f'unsupported type expr: {ast.dump(p)}')
         name = p.attr
         if name in SCALARS:
-            if base is not None:
+            if base is not None or void_base:
                 raise ValueError('type expr has multiple base types')
             base = SCALARS[name]
             sign = name.startswith('CU')  # CUInt*/CUChar/CUShort/...
@@ -51,11 +59,16 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
             n_ptr += 1
         elif name in ('CArray', 'CArrayN'):
             raise ValueError('array types not supported yet')
+        elif name == 'CVoid':
+            if base is not None or void_base:
+                raise ValueError('type expr has multiple base types')
+            void_base = True
         else:
             raise ValueError(f't.{name} not supported yet')
 
     if base is None:
-        raise ValueError('type expr has no base type')
+        # 无基类型：t.CPtr 裸用或 t.CVoid 基底都表示 void*（LLVM i8*）
+        base = ir.IntType(8)
     ty = base
     for _ in range(n_ptr):
         ty = ir.PointerType(ty)

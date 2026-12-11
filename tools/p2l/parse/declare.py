@@ -11,6 +11,8 @@ if TYPE_CHECKING:
 
 def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     ty, sign = ctype.ir_type_sign(node.annotation)
+    if isinstance(ty, ir.VoidType):
+        raise ValueError('line %d: void variable' % node.lineno)
     if not isinstance(node.target, ast.Name):
         raise ValueError('declare target must be a name')
     name = node.target.id
@@ -40,13 +42,23 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             break
 
     if not gen.in_func:
-        # 模块级 -> LLVM global（初始化必须是常量）
-        init = ir.Constant(ty, 0)
+        # 模块级 -> LLVM global（初始化必须是常量）；
+        # 指针全局默认 null
+        init = (ir.Constant(ty, None) if isinstance(ty, ir.PointerType)
+                else ir.Constant(ty, 0))
         if node.value is not None:
             v = expr.emit(node.value, gen)
             if not isinstance(v, ir.Constant):
                 raise ValueError('module-level init must be constant')
-            init = gen.coerce(v, ty)
+            if isinstance(ty, ir.PointerType):
+                # 指针全局只能由常量 0（NULL）初始化
+                if isinstance(v.type, ir.IntType) and v.constant == 0:
+                    init = ir.Constant(ty, None)
+                else:
+                    raise ValueError(
+                        'module-level pointer init must be constant 0')
+            else:
+                init = gen.coerce(v, ty)
         g = ir.GlobalVariable(gen.module, ty, name)
         g.initializer = init
         scope[name] = g

@@ -10,7 +10,8 @@ from typing import Any
 #   CChar/CShort/CInt/CLong/CLongLong -> char/short/int/long/long long
 #   CUChar/CUShort/CUInt/CULong/CULongLong -> 对应 unsigned
 #   CFloat/CDouble   -> float/double
-#   CPtr -> *, CArray -> [], CArrayN[N] -> [N]
+#   CPtr -> *（裸 t.CPtr = void*）；CArray -> []，CArrayN[N] -> [N]
+#   CVoid -> void（仅返回注解）；t.CVoid | t.CPtr -> void*（LLVM i8*）
 #   | 链顺序 = C 声明派生顺序，如 t.CInt8 | t.CPtr | t.CArrayN[10]
 #   -> int8_t(*)[10]
 
@@ -36,6 +37,7 @@ type CFloat     = Any
 type CDouble    = Any
 type CPtr       = Any
 type CArray     = Any
+type CVoid      = Any          # 仅函数返回注解：-> t.CVoid 等价于省略
 
 
 # t.CArrayN[N] -> [N]

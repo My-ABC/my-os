@@ -1,5 +1,6 @@
 # python version >= 3.12
 import ast
+import re
 from llvmlite import ir
 
 from parse import (assign, declare, define_, expr, exprstmt, functiondef,
@@ -34,7 +35,8 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.loops: list[tuple[ir.Block, ir.Block]] = []  # (continue, break)
 
     def get(self) -> str:
-        return str(self.module)
+        # llvmlite 对 void 返回发射裸 `ret`，LLVM 汇编语法要求 `ret void`
+        return re.sub(r'(?m)^(\s*)ret\s*$', r'\1ret void', str(self.module))
 
     def _stmt(self, node: ast.stmt) -> None:
         # Ellipsis 占位跳过，其余交给 visit 分发
@@ -114,6 +116,13 @@ class GeneratorLLVM(ast.NodeVisitor):
                 and isinstance(ty, ir.IntType):
             return ir.Constant(ty, v.constant)
         assert self.builder is not None
+        if isinstance(v.type, ir.PointerType) and isinstance(ty, ir.PointerType):
+            # C 语义：任意对象指针 <-> void* 等指针互转（bitcast）
+            return self.builder.bitcast(v, ty)
+        if isinstance(v.type, ir.IntType) and isinstance(ty, ir.PointerType):
+            return self.builder.inttoptr(v, ty)
+        if isinstance(v.type, ir.PointerType) and isinstance(ty, ir.IntType):
+            return self.builder.ptrtoint(v, ty)
         if isinstance(v.type, ir.IntType) and isinstance(ty, ir.IntType):
             if v.type.width < ty.width:
                 # C 语义：无符号源 zext，有符号源 sext（与目标符号无关）
