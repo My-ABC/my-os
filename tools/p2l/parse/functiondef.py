@@ -57,11 +57,12 @@ def predeclare(node: ast.Module, gen: 'GeneratorLLVM') -> None:
             raise ValueError(f'{stmt.name}: redefinition')
         seen.add(stmt.name)
         try:
-            ret_ir, _, ret_sign, param_tys, _ = _signature(stmt)
+            ret_ir, _, ret_sign, param_tys, param_infos = _signature(stmt)
         except Exception:
             continue
         gen.funcs[stmt.name] = ir.Function(
             gen.module, ir.FunctionType(ret_ir, param_tys), stmt.name)
+        gen.func_params[stmt.name] = [p[0] for p in param_infos]
         gen.func_sign[stmt.name] = ret_sign
 
 
@@ -83,6 +84,7 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         fn = ir.Function(gen.module, ir.FunctionType(ret_ir, param_tys),
                          node.name)
         gen.funcs[node.name] = fn
+        gen.func_params[node.name] = [p[0] for p in param_infos]
     entry = fn.append_basic_block('entry')
     gen.builder = ir.IRBuilder(entry)
     gen.in_func = True

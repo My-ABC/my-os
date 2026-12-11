@@ -102,6 +102,11 @@ def main() -> t.CInt32:
     stdio.printf("nested ternary = %d\n", t2)
     stdio.printf("max(x,y)+1 = %d\n", (x if x > y else y) + 1)
 
+    # 关键字实参：按名归位，可乱序/混用
+    stdio.printf("kw max = %d\n", max_val(b=y, a=x))       # max(10,3)=10
+    stdio.printf("kw sum_to = %d\n", sum_to(n=10))         # 55
+    stdio.printf("kw mix = %d\n", max_val(x, b=y))         # max(10,3)=10
+
     # void*：任意指针隐式互转（bitcast）
     xp: t.CInt32 | t.CPtr = c.getadr(x)
     vstore(xp)                          # i32* -> void*

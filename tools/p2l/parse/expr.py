@@ -290,8 +290,6 @@ def _c_attr(func: ast.expr) -> str | None:
 
 def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     assert gen.builder is not None
-    if node.keywords:
-        raise ValueError('keyword arguments not supported yet')
     cattr = _c_attr(node.func)
     if cattr == 'getadr':
         if len(node.args) != 1:
@@ -320,17 +318,27 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     else:
         raise ValueError(f'unsupported call target: {ast.dump(func)}')
 
-    args = [_arg_value(a, gen) for a in node.args]
+    pos_args = [_arg_value(a, gen) for a in node.args]
     if fname in gen.funcs:
         fn = gen.funcs[fname]
         sig = fn.function_type.args
-        if len(args) != len(sig):
-            raise ValueError(
-                f'{fname}: expected {len(sig)} argument(s), '
-                f'got {len(args)}')
+        if node.keywords:
+            args = _apply_kwargs(fname, pos_args, node.keywords,
+                                 gen.func_params.get(fname, []), gen)
+        else:
+            if len(pos_args) != len(sig):
+                raise ValueError(
+                    f'{fname}: expected {len(sig)} argument(s), '
+                    f'got {len(pos_args)}')
+            args = pos_args
         args = [gen.coerce(a, t) for a, t in zip(args, sig)]
     else:
+        if node.keywords:
+            raise ValueError(
+                f'{fname}: keyword arguments need a known signature '
+                f'(defined later in this file)')
         fn = ext_decl(fname, gen)
+        args = pos_args
     res = gen.builder.call(fn, args, '')
     gen.mark(res, gen.func_sign.get(fname, False))
     return res
@@ -347,6 +355,34 @@ def _arg_value(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
             raise ValueError('c.byref takes exactly one argument')
         return gen.lvalue_ptr(node.args[0])
     return emit(node, gen)
+
+
+def _apply_kwargs(fname: str, pos: list, kws: list, names: list[str],
+                  gen: 'GeneratorLLVM') -> list:
+    # f(1, b=2)：位置实参占前 k 形参，关键词按名归位。
+    # 无默认值支持——缺参/重名/未知名都报错。
+    n = len(names)
+    if len(pos) > n:
+        raise ValueError(
+            f'{fname}: expected at most {n} argument(s), '
+            f'got {len(pos)} positional')
+    args: list = list(pos) + [None] * (n - len(pos))
+    for k in kws:
+        if k.arg is None:
+            raise ValueError('f(**kw) not supported')
+        if k.arg not in names:
+            raise ValueError(
+                f"{fname}: unexpected keyword argument '{k.arg}'")
+        idx = names.index(k.arg)
+        if idx < len(pos) or args[idx] is not None:
+            raise ValueError(
+                f"{fname}: multiple values for argument '{k.arg}'")
+        args[idx] = _arg_value(k.value, gen)
+    missing = [names[i] for i, a in enumerate(args) if a is None]
+    if missing:
+        raise ValueError(
+            f"{fname}: missing argument(s): {', '.join(missing)}")
+    return args
 
 
 def ext_decl(name: str, gen: 'GeneratorLLVM') -> ir.Function:

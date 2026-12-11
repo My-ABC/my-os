@@ -22,6 +22,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.imports: set[str] = set()
         self.macros: dict[str, int] = {}             # c.Define 整型常量
         self.funcs: dict[str, ir.Function] = {}      # 本文件定义的函数
+        self.func_params: dict[str, list[str]] = {}  # 函数形参名（kwargs 用）
         self.ext: dict[str, ir.Function] = {}        # 外部声明（vararg）
         self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
         self.signs: list[dict[str, bool]] = [{}]     # 与 vars 平行：变量是否无符号
