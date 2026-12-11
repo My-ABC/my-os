@@ -3,8 +3,9 @@ import ast
 import re
 from llvmlite import ir
 
-from parse import (assign, declare, define_, expr, exprstmt, functiondef,
-                   if_, import_, module, return_, while_, with_)
+from parse import (assign, declare, define_, expr, exprstmt, for_,
+                   functiondef, if_, import_, module, return_, while_,
+                   with_)
 
 I32 = ir.IntType(32)
 
@@ -169,6 +170,9 @@ class GeneratorLLVM(ast.NodeVisitor):
 
     def visit_While(self, node: ast.While) -> 'GeneratorLLVM':
         return while_.visit(node, self)
+
+    def visit_For(self, node: ast.For) -> 'GeneratorLLVM':
+        return for_.visit(node, self)
 
     def visit_Break(self, node: ast.Break) -> 'GeneratorLLVM':
         return while_.visit_break(node, self)

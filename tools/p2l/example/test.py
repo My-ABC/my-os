@@ -67,10 +67,10 @@ def main() -> t.CInt32:
         stdio.printf("Input sum count: \n")
         stdio.scanf("%d", c.byref(sum_c))
 
-        if sum_c <= 100:
+        if 0 < sum_c <= 100:
             break
         else:
-            stdio.printf("sum count > 100, please input again\n")
+            stdio.printf("sum count must be 1..100, please input again\n")
 
     i: t.CInt32 = 0
     while (i < sum_c):
@@ -82,6 +82,18 @@ def main() -> t.CInt32:
     stdio.printf("abs(z) = %d, max(x,y) = %d\n", abs_val(z), max_val(x, y))
     stdio.printf("shadow_demo(5) = %d, factor = %d\n", shadow_demo(5), factor)
     stdio.printf("sum_to(10) = %d\n", sum_to(10))
+
+    # for i in range(...)：正向 + 负 step
+    fsum: t.CInt32 = 0
+    fi: t.CInt32
+    for fi in range(1, sum_c + 1):
+        fsum += fi
+    stdio.printf("for sum 1..%d = %d\n", sum_c, fsum)
+
+    fsum = 0
+    for fi in range(sum_c, 0, -1):
+        fsum += fi
+    stdio.printf("for rev sum = %d\n", fsum)
 
     # void*：任意指针隐式互转（bitcast）
     xp: t.CInt32 | t.CPtr = c.getadr(x)

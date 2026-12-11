@@ -72,7 +72,7 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | `pass` / `...` | ✓ 空操作 |
 | 表达式语句 | 仅 `f(...)` 调用（取副作用） |
 | `while cond:` | ✓ 仅函数内；`else` 子句不支持；alloca 提升到入口块 |
-| `for` | ✗ 待实现 |
+| `for i in range(...)` | ✓ 仅函数内；循环变量须先声明；`else` 不支持 |
 | `break` / `continue` | ✓ 仅循环内（可嵌套，作用于最内层） |
 | `x += 1` 等 AugAssign | ✓ `+= -= *= /= %= <<= >>= //=`（`//=` 同 `/` 走 sdiv）；`\|= &= ^=` 待实现 |
 | `a = b = 1` 多目标、元组解包 | ✗ |
@@ -229,3 +229,23 @@ while i < 10:
 - 循环体以 `break`/`return` 等终止时不再补回边；`break`/`continue`
   之后同块的语句是死代码，会被跳过（不会在终止指令后追加指令）
 - 条件每轮重新求值；`while 0:` 一类永假条件不产生循环体代码路径
+
+## `for` 语句
+
+支持 `for i in range(...)`（仅函数内），循环变量**必须先声明**：
+
+```python
+i: t.CInt32
+for i in range(10):          # 0..9
+for i in range(2, 10):       # 2..9
+for i in range(0, 10, 2):    # 0,2,4,6,8
+for i in range(9, 0, -1):    # 9..1（负 step 自动反向）
+```
+
+- `range` 三个实参各只求值一次；step 正负运行时判断（`select` 选
+  `<`/`>` 比较）
+- `continue` 先执行 `i += step` 再判条件（C `for` 语义）；`break`
+  直接退出
+- 只支持 `range()` 迭代；`for x in 列表`、元组目标、`for ... else`
+  均报错
+- 循环变量是外层已声明变量：循环结束后保留最后值（C 语义）
