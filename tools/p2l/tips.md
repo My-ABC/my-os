@@ -60,6 +60,11 @@ from helpers import add as plus    # as 别名
 - **循环 from-import 报错**并给出链：`circular import: a.py ->
   b.py -> a.py`（菱形导入合法；纯 `import a`/`import b` 互引不
   递归收集，链接期由 ld 解决）
+- **`__init__.py` 包**：`import a` / `from a import x` 先找 `a/__init__.py`
+  再找 `a.py`；`__init__` 的顶层公共名字就是包导出。`from a import b`
+  中 `b` 不在 `__init__` 导出里时回退为子模块 `a/b.py`（或
+  `a/b/__init__.py`），绑定为限定模块名（`b.f()` 可用，裸名不泄漏）。
+  `import a.sub as s`、`from a.sub import f` 直接解析 `a/sub.py`
 
 ### 构建
 

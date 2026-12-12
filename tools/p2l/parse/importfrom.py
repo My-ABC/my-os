@@ -57,6 +57,14 @@ def visit(node: ast.ImportFrom, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
                 _bind(name, name, kind, obj, gen, mod)
         else:
             if a.name not in syms:
+                # 子模块回退：from a import b -> a/b.py 或 a/b/__init__.py
+                # （Python：__init__ 属性优先，找不到才试子模块）
+                sub = _find_module(f'{mod}.{a.name}', gen, base)
+                if sub is not None:
+                    local = a.asname or a.name
+                    gen.imports.add(local)
+                    _register_module(local, sub, gen)
+                    continue
                 raise ValueError(
                     f"module '{mod}' has no exported name '{a.name}'")
             kind, obj = syms[a.name]
@@ -69,10 +77,15 @@ def _find_module(mod: str, gen: 'GeneratorLLVM',
     # 解析顺序：base（模块自身目录/相对导入基准）-> src_dir（本文件目录）
     # -> root_dir（项目根，build.py 设置；独立编译时 = src_dir）。
     # 支持包布局下 a/lib.py 里 `import c` 找 a/c.py、`import a.c` 找根下 a/c.py。
-    rel = mod.replace('.', '/') + '.py'
+    rel = mod.replace('.', '/')
     roots = [d for d in (base, gen.src_dir, gen.root_dir) if d]
     for d in dict.fromkeys(roots):   # 去重保序
-        path = os.path.join(d, rel)
+        # 包优先：a/b/__init__.py 先于 a/b.py（同 CPython）
+        pkg = os.path.join(d, rel, '__init__.py')
+        if os.path.isfile(pkg):
+            gen.deps.add(os.path.realpath(pkg))
+            return pkg
+        path = os.path.join(d, rel + '.py')
         if os.path.isfile(path):
             gen.deps.add(os.path.realpath(path))
             return path
@@ -158,6 +171,12 @@ def _collect(path: str, gen: 'GeneratorLLVM',
                                 out.setdefault(n, so)
                     elif a.name in subsyms:
                         out[a.asname or a.name] = subsyms[a.name]
+                    else:
+                        # 子模块回退（from a import b -> a/b.py）
+                        p = _find_module(f'{stmt.module}.{a.name}',
+                                         gen, nbase)
+                        if p is not None:
+                            out[a.asname or a.name] = ('module', p)
     return out
 
 
