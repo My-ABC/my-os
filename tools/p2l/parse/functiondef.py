@@ -125,6 +125,8 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         gen._stmt(stmt)
     gen.leave_scope()
     gen.in_func = False
-    if not entry.is_terminated:
+    # ret 必须落在当前块（if/while 的汇合块可能不是 entry）；
+    # entry 在分支后必然已终止，检查它会漏发 ret 产生非法 IR。
+    if not gen.builder.block.is_terminated:
         gen.builder.ret(None if gen.ret_void else ir.Constant(gen.ret_ty, 0))
     return gen
