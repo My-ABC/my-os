@@ -35,6 +35,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.qual_macros: dict[str, int] = {}
         self.qual_mods: set[str] = set()   # 已解析本地文件的模块绑定名
         self.func_params: dict[str, list[str]] = {}  # 函数形参名（kwargs 用）
+        self.imported_names: dict[str, str] = {}     # from-import 绑定的裸名 -> 来源模块
         self.ext: dict[str, ir.Function] = {}        # 外部声明（vararg）
         self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
         self.signs: list[dict[str, bool]] = [{}]     # 与 vars 平行：变量是否无符号
@@ -120,18 +121,18 @@ class GeneratorLLVM(ast.NodeVisitor):
             ptr = self.builder.gep(base, [idx])
             self.mark(ptr, self.sign_of(base))
             return ptr
-        if isinstance(node, ast.Attribute) \
-                and isinstance(node.value, ast.Name) \
-                and node.value.id in self.imports:
-            # m.g = v：模块限定全局变量可写
-            q = f'{node.value.id}.{node.attr}'
-            g = self.qual_globals.get(q)
-            if g is not None:
-                return g
-            if node.value.id in self.qual_mods:
-                raise ValueError(
-                    f"module '{node.value.id}' has no name "
-                    f"'{node.attr}'")
+        if isinstance(node, ast.Attribute):
+            # m.g / a.b.g = v：模块限定全局变量可写
+            path = expr._qual_path(node, self)
+            if path is not None:
+                g = self.qual_globals.get(path)
+                if g is not None:
+                    return g
+                pre = expr._mod_prefix(path, self)
+                if pre is not None:
+                    raise ValueError(
+                        f"module '{pre}' has no name "
+                        f"'{path[len(pre) + 1:]}'")
         raise ValueError(f'unsupported lvalue: {ast.dump(node)}')
 
     # ---------- 类型转换 ----------

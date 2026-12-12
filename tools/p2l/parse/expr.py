@@ -18,6 +18,28 @@ ICMP = {'Lt': '<', 'LtE': '<=', 'Gt': '>', 'GtE': '>=',
         'Eq': '==', 'NotEq': '!='}
 
 
+def _qual_path(node: ast.expr, gen: 'GeneratorLLVM') -> str | None:
+    # a.b.c -> 'a.b.c'；仅当最左基座是 imports 里的模块绑定名
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name) and node.id in gen.imports:
+        parts.append(node.id)
+        return '.'.join(reversed(parts))
+    return None
+
+
+def _mod_prefix(path: str, gen: 'GeneratorLLVM') -> str | None:
+    # path 的最长已注册模块前缀（'a.b.c' -> 'a.b'），用于报错定位
+    parts = path.split('.')
+    for i in range(len(parts) - 1, 0, -1):
+        p = '.'.join(parts[:i])
+        if p in gen.qual_mods:
+            return p
+    return None
+
+
 def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
     if isinstance(node, ast.Constant):
         return _const(node.value, gen)
@@ -46,21 +68,22 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
         gen.mark(v, gen.sign_of(ptr))
         return v
     if isinstance(node, ast.Attribute):
-        # m.NAME：import 的模块限定全局变量 / c.Define 宏
-        if isinstance(node.value, ast.Name) and node.value.id in gen.imports:
-            q = f'{node.value.id}.{node.attr}'
-            if q in gen.qual_macros:
-                return ir.Constant(I32, gen.qual_macros[q])
-            g = gen.qual_globals.get(q)
+        # m.NAME / a.b.NAME：import 的模块限定全局变量 / c.Define 宏
+        path = _qual_path(node, gen)
+        if path is not None:
+            if path in gen.qual_macros:
+                return ir.Constant(I32, gen.qual_macros[path])
+            g = gen.qual_globals.get(path)
             if g is not None:
                 assert gen.builder is not None
                 v = gen.builder.load(g)
-                gen.mark(v, gen.qual_signs.get(q, False))
+                gen.mark(v, gen.qual_signs.get(path, False))
                 return v
-            if node.value.id in gen.qual_mods:
+            pre = _mod_prefix(path, gen)
+            if pre is not None:
                 raise ValueError(
-                    f"module '{node.value.id}' has no name "
-                    f"'{node.attr}'")
+                    f"module '{pre}' has no name "
+                    f"'{path[len(pre) + 1:]}'")
         raise ValueError(f'unsupported expr: {ast.dump(node)}')
     if isinstance(node, ast.IfExp):
         from parse import ifexp   # 延迟导入避免 expr<->ifexp 循环
@@ -335,19 +358,20 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     func = node.func
     if isinstance(func, ast.Name):
         fname = func.id
-    elif (isinstance(func, ast.Attribute)
-            and isinstance(func.value, ast.Name)
-            and func.value.id in gen.imports):
-        # m.f()：本地模块有 typed declare 用 'm.f'；已解析模块的
-        # 未知属性报错；未解析模块（stdio 等）剥前缀走 ext
-        qname = f'{func.value.id}.{func.attr}'
-        if qname in gen.qual_funcs:
-            fname = qname
-        elif func.value.id in gen.qual_mods:
-            raise ValueError(
-                f"module '{func.value.id}' has no function "
-                f"'{func.attr}'")
+    elif isinstance(func, ast.Attribute):
+        # m.f() / a.b.f()：本地模块有 typed declare 用全限定名；
+        # 已解析模块的未知属性报错；未解析模块（stdio 等）剥前缀走 ext
+        path = _qual_path(func, gen)
+        if path is None:
+            raise ValueError(f'unsupported call target: {ast.dump(func)}')
+        if path in gen.qual_funcs:
+            fname = path
         else:
+            pre = _mod_prefix(path, gen)
+            if pre is not None:
+                raise ValueError(
+                    f"module '{pre}' has no function "
+                    f"'{path[len(pre) + 1:]}'")
             fname = func.attr
     else:
         raise ValueError(f'unsupported call target: {ast.dump(func)}')

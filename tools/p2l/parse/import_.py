@@ -8,16 +8,25 @@ if TYPE_CHECKING:
 
 
 def visit(node: ast.Import, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
-    # import m [as x]：绑定名 = asname 或顶层包名（a.b -> 'a'）。
-    # 本地 m.py 存在时注册 'x.name' 限定导出（typed extern）；
-    # 否则仅登记模块名，m.f() 属性调用剥前缀走 ext_decl。
+    # import m [as x] / import a.b.c：
+    #   asname      -> 绑定 asname，注册该模块全部导出为 'x.name'
+    #   裸 a.b.c     -> 绑定顶层 'a'，并把 'a'、'a.b'、'a.b.c' 各前缀
+    #                  解析注册（a.f / a.b.g / a.b.c.h 均可用，
+    #                  对应 Python 的包属性链）
+    # 本地文件不存在时仅登记模块名，m.f() 属性调用剥前缀走 ext_decl。
     for a in node.names:
-        bound = a.asname or a.name.split('.')[0]
-        gen.imports.add(bound)
-        # 裸点分 import a.b 绑定的是顶层包 'a'，a.f 并不存在
-        # （a.b.f 需包结构，暂不支持）——只给 asname 或单段名注册
-        if a.asname or '.' not in a.name:
+        if a.asname:
+            bound = a.asname
+            gen.imports.add(bound)
             path = importfrom._find_module(a.name, gen)
             if path is not None:
                 importfrom._register_module(bound, path, gen)
+            continue
+        parts = a.name.split('.')
+        gen.imports.add(parts[0])
+        for i in range(1, len(parts) + 1):
+            prefix = '.'.join(parts[:i])
+            path = importfrom._find_module(prefix, gen)
+            if path is not None:
+                importfrom._register_module(prefix, path, gen)
     return gen

@@ -17,9 +17,16 @@ import console       # 同上
 ```python
 import a.lib as lib        # lib.quad() typed 调用
 import a.c as c            # c.triple()
+import a.lib               # 裸点分：绑 'a'，a.lib.quad() / a.c.f() 链式可用
 from a.lib import quad     # from 也支持点分路径
 from a.c import BASE       # 宏/全局/函数都行
 ```
+
+裸 `import a.b.c` 绑定顶层 `a`，并把 `a`、`a.b`、`a.b.c` 各前缀
+解析注册——`a.f()`（`__init__` 导出）、`a.b.g()`、`a.b.c.h()` 全通，
+对应 Python 的包属性链；`b.c.h()` 这类跳级裸名不可用。模块里的
+`import sub` / `from . import sub` 会作为子模块再导出，
+`a.sub.f()` 同样可用。
 
 模块内部也支持相对导入（`a/lib.py` 里）：
 
@@ -60,6 +67,9 @@ from helpers import add as plus    # as 别名
 - **循环 from-import 报错**并给出链：`circular import: a.py ->
   b.py -> a.py`（菱形导入合法；纯 `import a`/`import b` 互引不
   递归收集，链接期由 ld 解决）
+- **`from m import *` 重绑定警告**：不同模块把同一裸名再次导入时
+  stderr 输出 `[P2L Warning] 'x' rebound ...`（同模块重复导入、
+  以及多个模块再导出同一个 `import t` 这类同一目标，静默）
 - **`__init__.py` 包**：`import a` / `from a import x` 先找 `a/__init__.py`
   再找 `a.py`；`__init__` 的顶层公共名字就是包导出。`from a import b`
   中 `b` 不在 `__init__` 导出里时回退为子模块 `a/b.py`（或

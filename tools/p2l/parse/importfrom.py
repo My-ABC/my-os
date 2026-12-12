@@ -141,10 +141,12 @@ def _collect(path: str, gen: 'GeneratorLLVM',
         elif isinstance(stmt, ast.Import):
             for a in stmt.names:
                 bound = a.asname or a.name.split('.')[0]
-                # 记录解析后的路径（包内 import c -> a/c.py），
-                # 解析不到退回模块名由绑定方再解析
-                p = _find_module(a.name, gen, base)
-                out[bound] = ('module', p if p else a.name)
+                # 绑定的是顶层包：import a.b 记录 'a'（a/__init__.py）的
+                # 路径；asname 时记录完整点分路径。解析不到退回模块名
+                # 由绑定方再解析
+                target = a.name if a.asname else a.name.split('.')[0]
+                p = _find_module(target, gen, base)
+                out[bound] = ('module', p if p else target)
         elif isinstance(stmt, ast.ImportFrom):
             # 嵌套 from-import：相对被收集文件自身目录解析，
             # level>0 同样支持（from .c import x / from . import c）
@@ -186,6 +188,20 @@ def _warn(msg: str) -> None:
 
 def _bind(name: str, local: str, kind: str, obj: object,
           gen: 'GeneratorLLVM', mod: str) -> None:
+    # 重绑定警告：同一裸名被不同来源再次导入时提示。
+    # 函数/全局/宏按 (来源模块, 原名) 判同；模块按解析后路径判同
+    # （m1/m2 都 `import t` 再导出同一个 t -> 静默）。
+    if kind == 'module':
+        t = obj if isinstance(obj, str) else ''
+        key = os.path.realpath(t) if os.path.isfile(t) else t
+        ident = ('module', key)
+    else:
+        ident = ('sym', f'{mod}:{name}')
+    prev = gen.imported_names.get(local)
+    if prev is not None and prev != ident:
+        _warn(f"'{local}' rebound by import from '{mod}' "
+              f"(previously: {prev[1]})")
+    gen.imported_names[local] = ident
     if kind == 'func':
         _bind_func(name, local, obj, gen, mod)
     elif kind == 'global':
@@ -218,10 +234,19 @@ def _star_modules(base: str, gen: 'GeneratorLLVM') -> None:
 
 
 def _register_module(bound: str, path: str,
-                     gen: 'GeneratorLLVM') -> None:
-    # import m [as x]：把 m.py 的公共名字注册为 'x.name' 限定符，
+                     gen: 'GeneratorLLVM',
+                     _seen: set[str] | None = None) -> None:
+    # import m [as x] / 包前缀：把模块的公共名字注册为 'x.name' 限定符，
     # 不绑定裸名（Python 语义：只能通过模块对象访问）。
+    # 'module' 类名字（__init__ 里的 from . import sub / import sub）
+    # 递归注册为 'x.sub.name'——对应 Python 的包属性链 a.b.f()。
+    # _seen 防模块循环再导出导致的无限递归。
     gen.qual_mods.add(bound)
+    seen = set(_seen) if _seen is not None else set()
+    real = os.path.realpath(path)
+    if real in seen:
+        return
+    seen.add(real)
     for name, (kind, obj) in _collect(path, gen, []).items():
         if name.startswith('_'):
             continue
@@ -234,6 +259,11 @@ def _register_module(bound: str, path: str,
             v = obj.value
             if isinstance(v, ast.Constant) and isinstance(v.value, int):
                 gen.qual_macros[q] = v.value
+        else:  # module：子模块/再导出模块，递归注册限定名前缀
+            sub = obj if isinstance(obj, str) and os.path.isfile(obj) \
+                else _find_module(str(obj), gen)
+            if sub is not None:
+                _register_module(q, sub, gen, seen)
 
 
 def _bind_qual_func(q: str, name: str, node: ast.FunctionDef,
