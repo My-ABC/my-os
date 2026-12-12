@@ -12,6 +12,12 @@ structure PMMState where
   h_align : total_frames % 8 = 0           -- 不变量：frames取模8永远等于0
   h_size : bitmap.size = (total_frames / 8) -- 不变量：位图大小必须匹配总页数
 
+structure multi_mmap_entry where
+  size : UInt32
+  addr : UInt64
+  len : UInt64
+  type : UInt32
+
 theorem frame_index_lt_bitmap_size (s : PMMState)
   (frame : Nat) (h_frame : frame < s.total_frames) :
   frame / 8 < s.bitmap.size := by
@@ -38,5 +44,23 @@ def pmm_set_frame (state : PMMState) (frame : Nat) (used : Bool) : PMMState :=
     }
   else
     state
+
+def pmm_is_frame_used (state : PMMState) (frame : Nat) : Bool :=
+  if h : frame < state.total_frames then
+    let index := frame / 8
+    let bit  := frame % 8
+    let mask : UInt8 := 1 <<< bit.toUInt8
+
+    let res : UInt8 := state.bitmap[index]'(frame_index_lt_bitmap_size state frame h) &&& mask
+
+    res != 0
+  else
+    true
+
+def mmap_entry_base (entry : multi_mmap_entry) : UInt64 :=
+  entry.addr
+
+def mmap_entry_length (entry : multi_mmap_entry) : UInt64 :=
+  entry.len
 
 end PMM
