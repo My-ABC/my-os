@@ -57,6 +57,22 @@ from helpers import add as plus    # as 别名
 - 全局变量无 static 概念（Python 语法无法装饰赋值），总是导出
 - 限制：扁平命名空间——两个模块导出同名符号会在链接期冲突；
   `from m import f` 与本地 `def f` 同名时时本地定义优先（警告）
+- **循环 from-import 报错**并给出链：`circular import: a.py ->
+  b.py -> a.py`（菱形导入合法；纯 `import a`/`import b` 互引不
+  递归收集，链接期由 ld 解决）
+
+### 构建
+
+```bash
+python3 tools/p2l/main.py main.py -o main.ll   # 单文件 -> LLVM IR
+python3 tools/p2l/build.py main.py -o app.elf  # 多文件项目 -> ELF
+```
+
+`build.py` 从入口文件做**依赖闭包**（import/from/相对/star-import
+解析到的本地 `.py` 全部编译），每个模块生成 `.ll`/`.o`（保留目录
+结构，默认 `<outdir>/p2l-build/`），最后 `i686-elf-ld` 链接
+`libmyc.a`（`--lib`/`--no-libc`/`--workdir` 可调）。外部模块
+（stdio、t、c）不产生目标文件。
 
 ### 声明与宏
 
@@ -77,6 +93,11 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
 - **裸 `t.CPtr` = `void*`**（`i8*`）；`t.CPtr | t.CPtr` = `void**`
 - 指针互转/与整数互转自动 coerce（`bitcast`/`inttoptr`/`ptrtoint`），
   如 `i32*` 赋给 `void*`、`p = 0` 当 NULL
+- **字符串注解**（前向引用）：`x: "t.CInt32"`、`def f(p: "t.CInt32")
+  -> "t.CVoid"` 均可，内容按类型表达式解析——为 struct 循环引用预留
+- **`if t.TYPE_CHECKING:`**（或裸 `TYPE_CHECKING`）：if 体转译期整体
+  跳过（类型检查专用代码，里面可以写未定义的 import/名字）；
+  `else` 体恒执行。模块级和函数内都支持
 - **数组不支持**（`t.CArray`/`t.CArrayN` 报错，待实现）
 - 模块级初始化必须是常量
 - `c.Define` 只能用于模块级整型常量：不能放表达式、不能在函数内

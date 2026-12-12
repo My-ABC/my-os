@@ -15,7 +15,29 @@ def _body(stmts: list[ast.stmt], gen: 'GeneratorLLVM') -> None:
     gen.leave_scope()
 
 
+def _is_type_checking(test: ast.expr) -> bool:
+    # TYPE_CHECKING / t.TYPE_CHECKING / typing.TYPE_CHECKING：
+    # 转译期恒 False（仅类型检查器视为真）
+    if isinstance(test, ast.Name):
+        return test.id == 'TYPE_CHECKING'
+    return (isinstance(test, ast.Attribute)
+            and test.attr == 'TYPE_CHECKING'
+            and isinstance(test.value, ast.Name)
+            and test.value.id in ('t', 'typing'))
+
+
 def visit(node: ast.If, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
+    if _is_type_checking(node.test):
+        # if 体是类型检查专用，转译期跳过；else 体恒执行。
+        # 模块级 else 不加作用域（顶层本就无块作用域），
+        # 函数内与普通 if 分支一致走 _body。
+        if node.orelse:
+            if gen.in_func:
+                _body(node.orelse, gen)
+            else:
+                for stmt in node.orelse:
+                    gen._stmt(stmt)
+        return gen
     if gen.builder is None or not gen.in_func:
         raise ValueError('if is only supported inside functions')
     fn = gen.builder.function

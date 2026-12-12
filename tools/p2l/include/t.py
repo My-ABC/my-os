@@ -43,3 +43,6 @@ type CVoid      = Any          # 仅函数返回注解：-> t.CVoid 等价于省
 # t.CArrayN[N] -> [N]
 class CArrayN[T]:
     pass
+
+
+TYPE_CHECKING = False   # if t.TYPE_CHECKING: ... -> 转译期跳过（类型检查专用）

@@ -20,8 +20,10 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.module.data_layout = \
             'e-m:e-p:32:32-f64:32:64-i64:64-i128:128-n8:16:32-S128'
         self.imports: set[str] = set()
-        self.src_dir: str = '.'                     # from-import 模块解析根
+        self.src_dir: str = '.'                     # from-import 模块解析根（本文件目录）
+        self.root_dir: str = ''                     # 项目根（绝对导入兜底，build.py 设置）
         self.cur_file: str = ''                     # 当前编译文件（star-import 排除自身）
+        self.deps: set[str] = set()                 # 解析到的本地模块文件（构建依赖图用）
         self.macros: dict[str, int] = {}             # c.Define 整型常量
         self.funcs: dict[str, ir.Function] = {}      # 本文件定义的函数
         self.imported_funcs: dict[str, ir.Function] = {}  # from-import 的 typed extern

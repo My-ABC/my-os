@@ -23,6 +23,15 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
     if ann is None:
         raise ValueError('void return uses ir.VoidType, not ir_type')
 
+    # 字符串注解（前向引用）："t.CInt32" 按类型表达式重新解析，
+    # 为 struct 循环引用等场景预留
+    if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
+        try:
+            ann = ast.parse(ann.value, mode='eval').body
+        except SyntaxError as e:
+            raise ValueError(
+                f'invalid type annotation string: {ann.value!r}') from e
+
     # t.CVoid 裸注解 -> VoidType（仅作返回类型合法；参数/变量由
     # 各调用点拒绝）
     if (isinstance(ann, ast.Attribute)

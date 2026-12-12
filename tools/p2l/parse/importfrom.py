@@ -48,7 +48,7 @@ def visit(node: ast.ImportFrom, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         if any(a.name == '*' for a in node.names):
             raise ValueError(f"from {mod} import *: module not found")
         return gen
-    syms = _collect(path, gen, set())
+    syms = _collect(path, gen, [])
     for a in node.names:
         if a.name == '*':
             for name, (kind, obj) in syms.items():
@@ -66,14 +66,15 @@ def visit(node: ast.ImportFrom, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
 
 def _find_module(mod: str, gen: 'GeneratorLLVM',
                  base: str | None = None) -> str | None:
-    # 先按 base（模块自身目录）解析，再回退 src_dir——支持包布局
-    # 下 a/lib.py 里 `import c` 找到 a/c.py，也兼容 `import a.c`
+    # 解析顺序：base（模块自身目录/相对导入基准）-> src_dir（本文件目录）
+    # -> root_dir（项目根，build.py 设置；独立编译时 = src_dir）。
+    # 支持包布局下 a/lib.py 里 `import c` 找 a/c.py、`import a.c` 找根下 a/c.py。
     rel = mod.replace('.', '/') + '.py'
-    for d in (base, gen.src_dir):
-        if not d:
-            continue
+    roots = [d for d in (base, gen.src_dir, gen.root_dir) if d]
+    for d in dict.fromkeys(roots):   # 去重保序
         path = os.path.join(d, rel)
         if os.path.isfile(path):
+            gen.deps.add(os.path.realpath(path))
             return path
     return None
 
@@ -92,14 +93,26 @@ def _is_static(stmt: ast.FunctionDef) -> bool:
     return False
 
 
+def _disp(path: str, gen: 'GeneratorLLVM') -> str:
+    # 循环链显示：优先相对项目根/源目录的路径，太长退回 basename
+    for base in (gen.root_dir, gen.src_dir):
+        if base:
+            r = os.path.relpath(path, base)
+            if not r.startswith('..'):
+                return r
+    return os.path.basename(path)
+
+
 def _collect(path: str, gen: 'GeneratorLLVM',
-             seen: set[str]) -> dict[str, tuple[str, object]]:
+             stack: list[str]) -> dict[str, tuple[str, object]]:
     # 收集模块顶层公共名字 -> (kind, payload)；递归处理其自身
-    # 的 from-import（再导出）。seen 防循环。
+    # 的 from-import（再导出）。stack 是祖先链：命中即循环导入
+    # （菱形导入不在链上，允许重复收集——各自独立解析）。
     real = os.path.realpath(path)
-    if real in seen:
-        return {}
-    seen.add(real)
+    if real in stack:
+        chain = ' -> '.join(_disp(p, gen) for p in stack + [real])
+        raise ValueError(f'circular import: {chain}')
+    stack = stack + [real]
     base = os.path.dirname(real)   # 本模块自身目录（相对导入基准）
     with open(path) as f:
         tree = ast.parse(f.read(), filename=path)
@@ -137,7 +150,7 @@ def _collect(path: str, gen: 'GeneratorLLVM',
                 continue
             sub = _find_module(stmt.module, gen, nbase)
             if sub is not None:
-                subsyms = _collect(sub, gen, seen)
+                subsyms = _collect(sub, gen, stack)
                 for a in stmt.names:
                     if a.name == '*':
                         for n, so in subsyms.items():
@@ -181,6 +194,7 @@ def _star_modules(base: str, gen: 'GeneratorLLVM') -> None:
             continue
         bound = fn[:-3]
         gen.imports.add(bound)
+        gen.deps.add(os.path.realpath(path))
         _register_module(bound, path, gen)
 
 
@@ -189,7 +203,7 @@ def _register_module(bound: str, path: str,
     # import m [as x]：把 m.py 的公共名字注册为 'x.name' 限定符，
     # 不绑定裸名（Python 语义：只能通过模块对象访问）。
     gen.qual_mods.add(bound)
-    for name, (kind, obj) in _collect(path, gen, set()).items():
+    for name, (kind, obj) in _collect(path, gen, []).items():
         if name.startswith('_'):
             continue
         q = f'{bound}.{name}'
