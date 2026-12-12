@@ -91,8 +91,7 @@ def pic_clear_mask(irq: t.CUInt8) -> t.CVoid:
     port: t.CUInt16 = PIC1_DATA if irq < 8 else PIC2_DATA
     if irq >= 8:
         irq -= 8
-    # C: inb(port) & ~(1 << irq)；p2l 无 ~，用 -1 ^ x 等价按位取反
-    io.outb(port, io.inb(port) & ((0 - 1) ^ (1 << irq)))
+    io.outb(port, io.inb(port) & ~(1 << irq))
 
 
 def pic_send_eoi(irq: t.CUInt8) -> t.CVoid:
@@ -112,7 +111,7 @@ def pic_send_eoi(irq: t.CUInt8) -> t.CVoid:
 | `uint16_t port = cond ? A : B` | `port: t.CUInt16 = A if cond else B` | 三元 ifexp，两臂只执行一边 |
 | `irq -= 8` | `irq -= 8` | AugAssign 直接支持；参数可赋值 |
 | `inb(port) \| (1 << irq)` | `io.inb(port) \| (1 << irq)` | 位或/移位已支持 |
-| `inb(port) & ~(1 << irq)` | `io.inb(port) & ((0 - 1) ^ (1 << irq))` | **变通**：p2l 无 `~`；`-1` 全 1，`^` 按位取反等价 |
+| `inb(port) & ~(1 << irq)` | `io.inb(port) & ~(1 << irq)` | `~x` → `xor v, -1`（Invert 已支持） |
 
 ## 生成的 IR（要点）
 
@@ -136,9 +135,8 @@ declare i32 @"outb"(...)
 
 ## 已知妥协（诚实清单）
 
-1. **`~` 没有原生支持**：`& ~(1 << irq)` 改写成 `& ((0-1) ^ (1<<irq))`。
-   语义等价（32 位全 1 异或），但可读性差。后续给 UnaryOp Invert
-   加 `xor -1` lowering 就能还原原写法。
+1. **~~`~` 没有原生支持~~**：已实现（`ast.Invert` → `xor v, -1`），
+   pic.py 恢复原写法。
 2. **外部函数是 vararg 声明**：`call i32 (...) @"inb"` 而不是真实的
    `i8 @inb(i16)`。cdecl 下调用约定一致、链接器按符号名解析，能用；
    但丢了原型检查/ABI 细节。修法：p2l 支持 `c.Extern` 声明带签名的
@@ -151,13 +149,16 @@ declare i32 @"outb"(...)
    选它的原因之一。真正需要 volatile 的文件（pit.c 的 `ticks`、
    MMIO 寄存器）目前**不能**改写。
 5. **链接管线**：已实测 `llc-14` 的 `.o` 可直接进内核链接（见下），
-   不需要 freestanding 特殊处理。缺的只是 Makefile 规则：内核源里
-   混入 `.py` 时要 `.py → .ll → .o` 自动编译（现状是手工替换
-   `build/drivers/pic.o` 验证的）。
+   不需要 freestanding 特殊处理。**Makefile 已接入**：`src/**/*.py`
+   自动 `p2l --root src → .ll → llc-14 → .o`，与同名 `.c` 共存时
+   `.py` 优先（`.c` 保留作参考不参与编译）。
 
 ## 验证状态
 
 - `python3 tools/p2l/main.py pic.py -o pic.ll` ✓ 编译通过，无警告
+- **`make build` 直出**：`src/**/*.py` 自动 `.py → .ll → .o`，
+  `pic.c`/`pic.py` 共存时 `.py` 优先，`myos.bin` 正常链入；
+  QEMU 启动 + `echo`（IRQ1→pic_send_eoi 路径）验证通过
 - `llc-14 -filetype=obj` ✓ 产出标准 i386 ELF `.o`，`nm` 可见
   `T pic_remap/pic_set_mask/pic_clear_mask/pic_send_eoi` 全局符号
 - **内核链接实测**：`pic_p2l.o` 替换 `build/drivers/pic.o` 后

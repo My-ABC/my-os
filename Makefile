@@ -48,16 +48,21 @@ ASFLAGS = -f elf32
 LDFLAGS = -m elf_i386 -T linker.ld -nostdlib
 
 # 自动查找所有 .c 和 .asm 文件
-C_SRCS = $(filter-out src/shell/shell_ring3.c,$(shell find src -type f -name '*.c' -print))
+# p2l 内核源：src 下的 .py 与同名 .c 共存时 .py 优先（.c 保留作参考，
+# 但不参与编译，避免符号重复）。每个 .py 是独立 TU，与 .c 同理。
+PY_SRCS = $(shell find src -type f -name '*.py' -print)
+C_SRCS_ALL = $(filter-out src/shell/shell_ring3.c,$(shell find src -type f -name '*.c' -print))
+C_SRCS = $(filter-out $(patsubst src/%.py,src/%.c,$(PY_SRCS)),$(C_SRCS_ALL))
 ASM_SRCS = $(filter-out boot/gdt.asm boot/paging.asm boot/bootloader.asm,$(wildcard boot/*.asm))
 
 # 自动生成目标文件列表
 C_OBJS = $(patsubst src/%.c, $(BUILD_DIR)/%.o, $(C_SRCS))
+PY_OBJS = $(patsubst src/%.py, $(BUILD_DIR)/%.o, $(PY_SRCS))
 DEPFILES = $(C_OBJS:.o=.d)
 ASM_OBJS = $(patsubst boot/%.asm, $(BUILD_DIR)/%.o, $(ASM_SRCS))
 ASM_OBJS += $(BUILD_DIR)/gdt_asm.o
 ASM_OBJS += $(BUILD_DIR)/paging_asm.o
-OBJS = $(ASM_OBJS) $(C_OBJS)
+OBJS = $(ASM_OBJS) $(C_OBJS) $(PY_OBJS)
 
 ISO = myos.iso
 KERNEL = myos.bin
@@ -186,6 +191,16 @@ p2l-exe: $(LIBMYC_A)
 	$(LLC) -filetype=obj -o $(BUILD_DIR)/p2l-tmp.o $(BUILD_DIR)/p2l-tmp.ll
 	$(LD) -m elf_i386 -nostdlib -e _start -o $(if $(OUT),$(OUT),$(BUILD_DIR)/p2l.elf) \
 		$(BUILD_DIR)/p2l-tmp.o $(LIBMYC_A)
+
+# 编译 p2l 内核源：src/**/*.py -> .ll -> .o（--root src 使
+# `import drivers.pic` / `from drivers.pic import f` 这类绝对导入可用；
+# 同目录兄弟模块仍走 src_dir 解析）。
+# 必须排在 .c 规则之前：pic.py/pic.c 共存时 make 按定义顺序取首个
+# 前提存在的模式规则，否则会误用 .c 编译。
+$(BUILD_DIR)/%.o: src/%.py
+	mkdir -p $(dir $@)
+	$(P2L) --root src $< -o $(BUILD_DIR)/$*.ll
+	$(LLC) -filetype=obj -o $@ $(BUILD_DIR)/$*.ll
 
 # 编译 C 文件
 $(BUILD_DIR)/%.o: src/%.c

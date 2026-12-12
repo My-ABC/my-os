@@ -16,6 +16,8 @@ def main():
 
     parser.add_argument('python_file', help='Path to the Python file to convert')
     parser.add_argument('-o', '--output', help='Output file path')
+    parser.add_argument('--root', help='Project root for absolute imports '
+                        '(default: the input file\'s directory)')
 
     args = parser.parse_args()
     python_file_path = args.python_file
@@ -27,6 +29,7 @@ def main():
         tree = ast.parse(source_code)
         generator = GeneratorLLVM()
         generator.src_dir = os.path.dirname(os.path.abspath(python_file_path))
+        generator.root_dir = os.path.abspath(args.root) if args.root else ''
         generator.cur_file = os.path.abspath(python_file_path)
         generator.visit(tree)
         generated_code = generator.get()

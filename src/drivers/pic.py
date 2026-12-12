@@ -39,8 +39,7 @@ def pic_clear_mask(irq: t.CUInt8) -> t.CVoid:
     port: t.CUInt16 = PIC1_DATA if irq < 8 else PIC2_DATA
     if irq >= 8:
         irq -= 8
-    # C: inb(port) & ~(1 << irq)；p2l 无 ~，用 -1 ^ x 等价按位取反
-    io.outb(port, io.inb(port) & ((0 - 1) ^ (1 << irq)))
+    io.outb(port, io.inb(port) & ~(1 << irq))
 
 
 def pic_send_eoi(irq: t.CUInt8) -> t.CVoid:
