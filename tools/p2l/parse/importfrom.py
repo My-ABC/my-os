@@ -41,14 +41,15 @@ def visit(node: ast.ImportFrom, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
                     raise ValueError(
                         f"cannot resolve relative import '{a.name}'")
                 gen.imports.add(bound)
-                _register_module(bound, path, gen)
+                _register_module(bound, path, gen,
+                                 stub=_find_stub(a.name, gen, base))
             return gen
     path = _find_module(mod, gen, base)
     if path is None:
         if any(a.name == '*' for a in node.names):
             raise ValueError(f"from {mod} import *: module not found")
         return gen
-    syms = _collect(path, gen, [])
+    syms = _collect(path, gen, [], _find_stub(mod, gen, base))
     for a in node.names:
         if a.name == '*':
             for name, (kind, obj) in syms.items():
@@ -63,7 +64,9 @@ def visit(node: ast.ImportFrom, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
                 if sub is not None:
                     local = a.asname or a.name
                     gen.imports.add(local)
-                    _register_module(local, sub, gen)
+                    _register_module(
+                        local, sub, gen,
+                        stub=_find_stub(f'{mod}.{a.name}', gen, base))
                     continue
                 raise ValueError(
                     f"module '{mod}' has no exported name '{a.name}'")
@@ -102,6 +105,22 @@ def _find_module(mod: str, gen: 'GeneratorLLVM',
     return None
 
 
+def _find_stub(mod: str, gen: 'GeneratorLLVM',
+               base: str | None = None) -> str | None:
+    # _find_module 的 .pyi 专用版：同一搜索顺序但只匹配存根。
+    # 用于给已解析的 .py 模块找接口契约（.pyi 声明即导出集，
+    # .py 有而 .pyi 没有的名字视同 @c.Static 不导出）。
+    rel = mod.replace('.', '/')
+    roots = [(d, False) for d in (base, gen.src_dir, gen.root_dir) if d]
+    roots += [(d, True) for d in gen.stub_dirs]
+    for d, _ in dict.fromkeys(roots):
+        for cand in (os.path.join(d, rel, '__init__.pyi'),
+                     os.path.join(d, rel + '.pyi')):
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
 def _is_define(stmt: ast.AnnAssign) -> bool:
     ann = stmt.annotation
     return (isinstance(ann, ast.Attribute) and ann.attr == 'Define'
@@ -136,10 +155,13 @@ def _disp(path: str, gen: 'GeneratorLLVM') -> str:
 
 
 def _collect(path: str, gen: 'GeneratorLLVM',
-             stack: list[str]) -> dict[str, tuple[str, object]]:
+             stack: list[str],
+             stub: str | None = None) -> dict[str, tuple[str, object]]:
     # 收集模块顶层公共名字 -> (kind, payload)；递归处理其自身
     # 的 from-import（再导出）。stack 是祖先链：命中即循环导入
     # （菱形导入不在链上，允许重复收集——各自独立解析）。
+    # stub 是配对的 .pyi 接口契约：存在时以其顶层名字整体替换
+    # 导出集——.py 声明的名字不在 .pyi 里即视同 @c.Static。
     real = os.path.realpath(path)
     if real in stack:
         chain = ' -> '.join(_disp(p, gen) for p in stack + [real])
@@ -148,6 +170,19 @@ def _collect(path: str, gen: 'GeneratorLLVM',
     base = os.path.dirname(real)   # 本模块自身目录（相对导入基准）
     with open(path) as f:
         tree = ast.parse(f.read(), filename=path)
+    out = _scan(tree, base, gen, stack)
+    if stub is not None \
+            and os.path.realpath(stub) != real:
+        sreal = os.path.realpath(stub)
+        with open(stub) as f:
+            stree = ast.parse(f.read(), filename=stub)
+        out = _scan(stree, os.path.dirname(sreal), gen, stack)
+    return out
+
+
+def _scan(tree: ast.Module, base: str,
+          gen: 'GeneratorLLVM',
+          stack: list[str]) -> dict[str, tuple[str, object]]:
     out: dict[str, tuple[str, object]] = {}
     for stmt in tree.body:
         if isinstance(stmt, ast.FunctionDef):
@@ -168,7 +203,11 @@ def _collect(path: str, gen: 'GeneratorLLVM',
                 # 由绑定方再解析
                 target = a.name if a.asname else a.name.split('.')[0]
                 p = _find_module(target, gen, base)
-                out[bound] = ('module', p if p else target)
+                if p is not None:
+                    out[bound] = ('module',
+                                  (p, _find_stub(target, gen, base)))
+                else:
+                    out[bound] = ('module', (target, None))
         elif isinstance(stmt, ast.ImportFrom):
             # 嵌套 from-import：相对被收集文件自身目录解析，
             # level>0 同样支持（from .c import x / from . import c）
@@ -183,11 +222,15 @@ def _collect(path: str, gen: 'GeneratorLLVM',
                         continue
                     p = _find_module(a.name, gen, nbase)
                     if p is not None:
-                        out[a.asname or a.name] = ('module', p)
+                        out[a.asname or a.name] = (
+                            'module',
+                            (p, _find_stub(a.name, gen, nbase)))
                 continue
             sub = _find_module(stmt.module, gen, nbase)
             if sub is not None:
-                subsyms = _collect(sub, gen, stack)
+                subsyms = _collect(
+                    sub, gen, stack,
+                    _find_stub(stmt.module, gen, nbase))
                 for a in stmt.names:
                     if a.name == '*':
                         for n, so in subsyms.items():
@@ -200,7 +243,11 @@ def _collect(path: str, gen: 'GeneratorLLVM',
                         p = _find_module(f'{stmt.module}.{a.name}',
                                          gen, nbase)
                         if p is not None:
-                            out[a.asname or a.name] = ('module', p)
+                            out[a.asname or a.name] = (
+                                'module',
+                                (p, _find_stub(
+                                    f'{stmt.module}.{a.name}',
+                                    gen, nbase)))
     return out
 
 
@@ -214,9 +261,10 @@ def _bind(name: str, local: str, kind: str, obj: object,
     # 函数/全局/宏按 (来源模块, 原名) 判同；模块按解析后路径判同
     # （m1/m2 都 `import t` 再导出同一个 t -> 静默）。
     if kind == 'module':
-        t = obj if isinstance(obj, str) else ''
-        key = os.path.realpath(t) if os.path.isfile(t) else t
-        ident = ('module', key)
+        mpath = obj[0] if isinstance(obj, tuple) else obj
+        key = os.path.realpath(mpath) \
+            if isinstance(mpath, str) and os.path.isfile(mpath) else mpath
+        ident = ('module', key if isinstance(key, str) else str(key))
     else:
         ident = ('sym', f'{mod}:{name}')
     prev = gen.imported_names.get(local)
@@ -230,23 +278,35 @@ def _bind(name: str, local: str, kind: str, obj: object,
         _bind_global(name, local, obj, gen, mod)
     elif kind == 'define':
         _bind_define(name, local, obj, gen, mod)
-    else:  # module（obj 为模块名或已解析路径）
+    else:  # module（obj 为 (路径|模块名, stub) 二元组）
         gen.imports.add(local)
         # 再导出的本地模块：同步注册限定名（m.f() 可用 typed 调用）
-        sub = obj if isinstance(obj, str) and os.path.isfile(obj) \
-            else _find_module(str(obj), gen)
+        mpath, mstub = obj if isinstance(obj, tuple) \
+            else (obj, None)
+        sub = mpath if isinstance(mpath, str) \
+            and os.path.isfile(mpath) \
+            else _find_module(str(mpath), gen)
         if sub is not None:
-            _register_module(local, sub, gen)
+            if mstub is None and isinstance(mpath, str) \
+                    and not os.path.isfile(mpath):
+                mstub = _find_stub(mpath, gen)
+            _register_module(local, sub, gen, stub=mstub)
 
 
 def _star_modules(base: str, gen: 'GeneratorLLVM') -> None:
     # from . import *：当前目录所有 .py 兄弟模块注册为限定导出
     # （helpers.f() 形式；不绑裸名）。跳过自身与 _ 开头文件。
+    # 同名 .pyi 存根已由 _collect 的 stub 配对覆盖，不重复注册。
     cur = os.path.abspath(gen.cur_file) if gen.cur_file else ''
+    names = set()
     for fn in sorted(os.listdir(base)):
-        # .pyi 存根同样算兄弟模块（头文件式导出），但不进 deps
+        if fn.endswith('.py'):
+            names.add(fn[:-3])
+    for fn in sorted(os.listdir(base)):
         if fn.endswith('.pyi'):
             stem = fn[:-4]
+            if stem + '.py' in names:
+                continue   # 有 .py 实现：存根经 stub 配对生效
         elif fn.endswith('.py'):
             stem = fn[:-3]
         else:
@@ -260,12 +320,15 @@ def _star_modules(base: str, gen: 'GeneratorLLVM') -> None:
         gen.imports.add(bound)
         if fn.endswith('.py'):
             gen.deps.add(os.path.realpath(path))
-        _register_module(bound, path, gen)
+        _register_module(bound, path, gen,
+                         stub=None if fn.endswith('.pyi')
+                         else _find_stub(stem, gen, base))
 
 
 def _register_module(bound: str, path: str,
                      gen: 'GeneratorLLVM',
-                     _seen: set[str] | None = None) -> None:
+                     _seen: set[str] | None = None,
+                     stub: str | None = None) -> None:
     # import m [as x] / 包前缀：把模块的公共名字注册为 'x.name' 限定符，
     # 不绑定裸名（Python 语义：只能通过模块对象访问）。
     # 'module' 类名字（__init__ 里的 from . import sub / import sub）
@@ -277,7 +340,7 @@ def _register_module(bound: str, path: str,
     if real in seen:
         return
     seen.add(real)
-    for name, (kind, obj) in _collect(path, gen, []).items():
+    for name, (kind, obj) in _collect(path, gen, [], stub).items():
         if name.startswith('_'):
             continue
         q = f'{bound}.{name}'
@@ -290,10 +353,13 @@ def _register_module(bound: str, path: str,
             if isinstance(v, ast.Constant) and isinstance(v.value, int):
                 gen.qual_macros[q] = v.value
         else:  # module：子模块/再导出模块，递归注册限定名前缀
-            sub = obj if isinstance(obj, str) and os.path.isfile(obj) \
-                else _find_module(str(obj), gen)
+            spath, sstub = obj if isinstance(obj, tuple) \
+                else (obj, None)
+            sub = spath if isinstance(spath, str) \
+                and os.path.isfile(spath) \
+                else _find_module(str(spath), gen)
             if sub is not None:
-                _register_module(q, sub, gen, seen)
+                _register_module(q, sub, gen, seen, stub=sstub)
 
 
 def _bind_qual_func(q: str, name: str, node: ast.FunctionDef,

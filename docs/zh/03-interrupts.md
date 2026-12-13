@@ -16,7 +16,7 @@ NASM 汇编为异常、IRQ 和 `int 0x80` 系统调用门提供统一桩。每�
 `int 0x80` 用 DPL=3 门使 Ring 3 可调用。门描述符引用
 `boot/interrupt.asm` 导出的桩地址。
 
-## PIC（`src/drivers/pic.py`（p2l；C 原文存档于 oldc/drivers/pic.c））
+## PIC（`src/drivers/pic.py`（p2l；C 原文存档于 oldc.tar.gz 内 oldc/drivers/pic.c））
 
 主/从 8259 重映射（`pic_remap()`），避免 IRQ0–15 与 CPU 异常冲突。
 `pic_set_mask`/`pic_clear_mask` 控制各线屏蔽；`kmain` 结束时只有

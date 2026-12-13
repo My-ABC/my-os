@@ -15,7 +15,8 @@ GDB := $(shell if command -v i686-elf-gdb >/dev/null 2>&1; then echo i686-elf-gd
 
 
 INCLUDE_DIRS = include include/arch/x86 include/drivers include/fs include/lib \
-	include/mm include/os include/shell
+	include/mm include/os include/shell \
+	$(BUILD_DIR)/oldc/include/drivers   # 过渡：oldc.tar.gz 解压后，未迁移 C 消费者仍可 include 归档头文件
 CFLAGS = -m32 -ffreestanding -fno-pie -fno-stack-protector -O2 -g \
 	$(addprefix -I,$(INCLUDE_DIRS))
 CFLAGS += -MMD -MP
@@ -49,8 +50,14 @@ LDFLAGS = -m elf_i386 -T linker.ld -nostdlib
 
 # 自动查找所有 .c 和 .asm 文件
 # p2l 内核源：src 下的 .py 由 p2l 转译为独立 TU 编译。
-# 被 .py 替换的 .c 存档在 oldc/（不参与编译）；若同名 .c 仍留在
+# 被 .py 替换的 .c 存档在 oldc.tar.gz（不参与编译）；若同名 .c 仍留在
 # src/ 下也会被排除，避免符号重复。
+# 归档头文件（oldc/include/）解压到 $(BUILD_DIR)/oldc 供 C include。
+OLDC_STAMP = $(BUILD_DIR)/oldc/.stamp
+$(OLDC_STAMP): oldc.tar.gz
+	mkdir -p $(BUILD_DIR)
+	tar -xzf $< -C $(BUILD_DIR)
+	touch $@
 PY_SRCS = $(shell find src -type f -name '*.py' -print)
 C_SRCS_ALL = $(filter-out src/shell/shell_ring3.c,$(shell find src -type f -name '*.c' -print))
 C_SRCS = $(filter-out $(patsubst src/%.py,src/%.c,$(PY_SRCS)),$(C_SRCS_ALL))
@@ -235,7 +242,7 @@ else
 endif
 
 # 编译 C 文件
-$(BUILD_DIR)/%.o: src/%.c
+$(BUILD_DIR)/%.o: src/%.c | $(OLDC_STAMP)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 

@@ -78,20 +78,29 @@ from helpers import add as plus    # as 别名
 
 ### 存根文件（.pyi，对标 .h）
 
-`M.pyi` 与 `M.py` 同目录共存时**`.py` 优先**；只有 `.pyi` 时它就是
-该模块的全部导出——相当于 C 的头文件：
+`.pyi` 是模块的**接口契约**，优先级高于 `.py`：
+
+- **只有 `.pyi`**：它就是该模块的全部导出——相当于 C 的头文件
+  （声明产生 typed extern declare，不产生 IR）。
+- **`.py` + `.pyi` 共存**：`.pyi` 声明的名字才导出；`.py` 里有而
+  `.pyi` 里没有的名字**视同 `@c.Static`**——`from m import x` /
+  `m.x` 均报 `has no exported name`。签名/类型以 `.pyi` 为准。
+- `.pyi` 可放任意搜索根：与 `.py` 同目录（Python 惯例），或
+  `--include` 目录（内核 `include/`，对标 `.h` 位置）。
 
 ```python
-# constant.pyi —— 对标 include/constant.h（无 .py 实现，纯声明）
+# include/drivers/pit.pyi —— 对标原 pit.h（实现在 src/drivers/pit.py）
 import t, c
 
-PIT_FREQUENCY: c.Define = 100          # 宏常量
-status_reg: c.Volatile[t.CUInt32]      # extern volatile 全局（无初值）
+PIT_FREQUENCY: c.Define = 100
+def pit_init(hz: t.CUInt32) -> t.CVoid: ...
+def pit_ticks() -> t.CUInt32: ...
 ```
 
-注意：`.py` 与 `.pyi` 共存时 `.py` **整体**优先——`.pyi` 里声明而
-`.py` 里没有的名字不会并入导出（如旧 pit.pyi 的 `PIT_FREQUENCY`）。
-公开接口常量应直接写在 `.py` 里（pit.py 已内置 `PIT_FREQUENCY`）。
+注意：裸名兜底不受契约限制——`from m import *` 后调用未导出的
+`g()` 会落到 vararg extern 声明（同 C 不 include 头文件直接调
+extern 函数），能否链接取决于符号是否存在。契约管的是 import
+语法能看到什么。
 
 - `.pyi` **不产生 LLVM IR**、不进构建依赖（`build.py`/内核 Makefile
   只编译 `.py`）；`def`/`x: T`/`c.Define`/`import` 语法与 `.py` 完全

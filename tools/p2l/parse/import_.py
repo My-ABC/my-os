@@ -20,7 +20,9 @@ def visit(node: ast.Import, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             gen.imports.add(bound)
             path = importfrom._find_module(a.name, gen)
             if path is not None:
-                importfrom._register_module(bound, path, gen)
+                importfrom._register_module(
+                    bound, path, gen,
+                    stub=importfrom._find_stub(a.name, gen))
             continue
         parts = a.name.split('.')
         gen.imports.add(parts[0])
@@ -28,5 +30,7 @@ def visit(node: ast.Import, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             prefix = '.'.join(parts[:i])
             path = importfrom._find_module(prefix, gen)
             if path is not None:
-                importfrom._register_module(prefix, path, gen)
+                importfrom._register_module(
+                    prefix, path, gen,
+                    stub=importfrom._find_stub(prefix, gen))
     return gen

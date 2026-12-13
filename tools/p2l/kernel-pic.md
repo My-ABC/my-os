@@ -7,7 +7,7 @@
 - 覆盖了若干有代表性的映射：`uint8_t/uint16_t`、`?:` 三元、`~` 变通、
   外部模块调用、模块级常量
 
-## C 原文（`oldc/drivers/pic.c`，已被 p2l 版取代存档）
+## C 原文（`oldc.tar.gz` 内 `oldc/drivers/pic.c`，已被 p2l 版取代存档）
 
 ```c
 #include "io.h"

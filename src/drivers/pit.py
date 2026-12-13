@@ -1,7 +1,7 @@
 import t, c
 import io  # 外部模块：inb/outb 不存在 io.py，剥前缀走 vararg extern
 
-PIT_FREQUENCY: c.Define = 100   # 对标 pit.h 的公开接口
+PIT_FREQUENCY: c.Define = 100   # 对标 include/drivers/pit.pyi 的公开接口
 PIT_CHANNEL0: c.Define = 0x40
 PIT_COMMAND: c.Define = 0x43
 PIT_BASE_FREQ: c.Define = 1193182

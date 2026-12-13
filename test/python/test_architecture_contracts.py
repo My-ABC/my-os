@@ -28,7 +28,7 @@ class ArchitectureContractTests(unittest.TestCase):
 
     def test_pic_maps_slave_eoi_and_masks_by_controller(self):
         # pic 驱动已由 p2l 重写（src/drivers/pic.py）；C 原文存档于
-        # oldc/drivers/pic.c
+        # oldc.tar.gz 内 oldc/drivers/pic.c
         text = source("src/drivers/pic.py")
         self.assertIn("PIC1_DATA if irq < 8 else PIC2_DATA", text)
         self.assertIn("irq -= 8", text)
@@ -37,7 +37,7 @@ class ArchitectureContractTests(unittest.TestCase):
 
     def test_pit_programs_channel_zero_and_exposes_monotonic_tick_updates(self):
         # pit 驱动已由 p2l 重写（src/drivers/pit.py）；C 原文存档于
-        # oldc/drivers/pit.c
+        # oldc.tar.gz 内 oldc/drivers/pit.c
         text = source("src/drivers/pit.py")
         self.assertIn("io.outb(PIT_COMMAND, 0x36)", text)
         self.assertIn("PIT_CHANNEL0", text)
