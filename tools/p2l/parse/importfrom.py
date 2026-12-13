@@ -4,7 +4,7 @@ import sys
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
-from parse import ctype, functiondef
+from parse import ctype, functiondef, litmark
 
 if TYPE_CHECKING:
     from generator import GeneratorLLVM
@@ -169,13 +169,17 @@ def _collect(path: str, gen: 'GeneratorLLVM',
     stack = stack + [real]
     base = os.path.dirname(real)   # 本模块自身目录（相对导入基准）
     with open(path) as f:
-        tree = ast.parse(f.read(), filename=path)
+        src = f.read()
+    tree = ast.parse(src, filename=path)
+    litmark.mark(tree, src)
     out = _scan(tree, base, gen, stack)
     if stub is not None \
             and os.path.realpath(stub) != real:
         sreal = os.path.realpath(stub)
         with open(stub) as f:
-            stree = ast.parse(f.read(), filename=stub)
+            ssrc = f.read()
+        stree = ast.parse(ssrc, filename=stub)
+        litmark.mark(stree, ssrc)
         out = _scan(stree, os.path.dirname(sreal), gen, stack)
     return out
 

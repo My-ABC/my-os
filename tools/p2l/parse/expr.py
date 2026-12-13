@@ -44,6 +44,15 @@ def _mod_prefix(path: str, gen: 'GeneratorLLVM') -> str | None:
 
 def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
     if isinstance(node, ast.Constant):
+        if (isinstance(node.value, str)
+                and getattr(node, '_p2l_char', False)):
+            # 'x' 字符字面量 -> i32 常量（C 整型提升）；多字符报错
+            v = node.value
+            if len(v) != 1:
+                raise ValueError(
+                    'line %d: single-quoted literal must be one char; '
+                    'use "..." for strings' % node.lineno)
+            return ir.Constant(I32, ord(v))
         return _const(node.value, gen)
     if isinstance(node, ast.Name):
         if node.id in gen.macros:

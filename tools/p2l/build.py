@@ -17,6 +17,7 @@ import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from generator import GeneratorLLVM   # noqa: E402
+from parse import litmark             # noqa: E402
 
 REPO_ROOT = os.path.abspath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..'))
@@ -29,7 +30,9 @@ def transpile(path: str, root_dir: str,
               debug: bool = False) -> tuple[str, set[str]]:
     # 单文件 .py -> LLVM IR 源码；返回 (ll, 依赖文件集合)
     with open(path) as f:
-        tree = ast.parse(f.read(), filename=path)
+        src = f.read()
+    tree = ast.parse(src, filename=path)
+    litmark.mark(tree, src)
     gen = GeneratorLLVM()
     gen.src_dir = os.path.dirname(os.path.abspath(path))
     gen.root_dir = root_dir

@@ -6,6 +6,7 @@ if sys.version_info < (3, 12):
 import ast
 import argparse
 from generator import GeneratorLLVM
+from parse import litmark
 
 
 def main():
@@ -33,6 +34,7 @@ def main():
         with open(python_file_path, "r") as f:
             source_code = f.read()
         tree = ast.parse(source_code)
+        litmark.mark(tree, source_code)
         generator = GeneratorLLVM()
         generator.src_dir = os.path.dirname(os.path.abspath(python_file_path))
         generator.root_dir = os.path.abspath(args.root) if args.root else ''

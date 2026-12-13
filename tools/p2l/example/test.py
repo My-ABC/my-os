@@ -170,6 +170,15 @@ def main() -> t.CInt32:
             sw += 100
     stdio.printf("match sw=%d\n", sw)      # 2|3 -> 1, 穿到 _ -> 101
 
+    # 字符字面量：'x' -> i32（'a'=97）；"x" 仍是字符串指针
+    cl: t.CInt32 = 0
+    if 'a' <= 'z' and 'm' == 'm':
+        cl = 'Z' - 'A'                     # 25
+    if 'x' == 120 and '\t' == 9 and '\0' == 0:
+        cl += 100
+    one: t.CCharPtr = "q"                  # 双引号 -> char*
+    stdio.printf("charlit cl=%d s=%s\n", cl, one)   # 125 q
+
     # 递归 fib：输入 1..10
     fib_n: t.CInt32
     while True:
