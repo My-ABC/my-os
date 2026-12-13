@@ -231,18 +231,24 @@ class DebugInfo:
 
     def declare_var(self, ptr: ir.Value, name: str, ty: ir.Type,
                     sign: bool, line: int,
-                    tyname: str | None = None) -> None:
+                    tyname: str | None = None,
+                    arg: int | None = None) -> None:
         # llvm.dbg.declare(metadata ptr, metadata var, metadata expr)
-        # 位置不限——GDB 按 alloca 地址解析，不要求在 entry 块
+        # 位置不限——GDB 按 alloca 地址解析，不要求在 entry 块。
+        # arg=1-based 序号 -> DW_TAG_formal_parameter，否则是
+        # DW_TAG_variable：gdb `info args` 只认前者。
         if self._dbgdecl is None:
             fty = ir.FunctionType(
                 ir.VoidType(), [ir.MetaDataType()] * 3)
             self._dbgdecl = ir.Function(
                 self.module, fty, 'llvm.dbg.declare')
-        dv = self._di('DILocalVariable', {
+        ops = {
             'name': name, 'scope': self._scope(),
             'file': self.file, 'line': line or 0,
-            'type': self.di_type(ty, sign, tyname)})
+            'type': self.di_type(ty, sign, tyname)}
+        if arg is not None:
+            ops['arg'] = arg
+        dv = self._di('DILocalVariable', ops)
         self.gen.builder.call(
             self._dbgdecl,
             [ir.MetaDataArgument(ptr), dv, self.expr_di()])

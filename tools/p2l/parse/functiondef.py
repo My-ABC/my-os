@@ -138,7 +138,8 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         gen.builder.store(ir.Constant(ir.IntType(8), 0), marker)
     # 参数 -> entry alloca + store：与普通变量同构（可赋值、可 byref）。
     # entry 块此刻为空，alloca/store 自然成为首批指令。
-    for arg, (pname, ty, sign, plabel) in zip(fn.args, param_infos):
+    for argno, (arg, (pname, ty, sign, plabel)) in \
+            enumerate(zip(fn.args, param_infos), 1):
         for outer in reversed(gen.vars[:-1]):
             if pname in outer:
                 print(f"[P2L Warning] Line {node.lineno}: Parameter "
@@ -149,7 +150,7 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         gen.builder.store(gen.coerce(arg, ty), alloca)
         if gen.debug:
             gen._dbg.declare_var(alloca, pname, ty, sign, node.lineno,
-                                 plabel)
+                                 plabel, arg=argno)
         gen.vars[-1][pname] = alloca
         gen.signs[-1][pname] = sign
         gen.vtypes[-1][pname] = ty

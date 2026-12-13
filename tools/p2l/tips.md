@@ -159,6 +159,10 @@ unparse），`ptype`/`info locals` 直接显示 p2l 类型。
 两个 DIE 都在 subprogram 作用域，gdb 只认一个）。块位置取
 块内首条语句。
 
+**参数 DIE**：函数参数的 `DILocalVariable` 带 `arg:` 序号，
+llc 落成 `DW_TAG_formal_parameter`——gdb `info args` 只认它，
+否则参数混进 `info locals`（实测 `abs_val (v=5)` 帧信息正确）。
+
 **内核调试**：`make build P2L_DEBUG=-g` 让 `src/**/*.py` 带
 DWARF 进 `myos.bin`，配 QEMU gdbstub 直接源码级调内核：
 
