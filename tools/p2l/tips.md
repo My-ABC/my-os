@@ -118,6 +118,23 @@ python3 tools/p2l/build.py main.py -o app.elf  # 多文件项目 -> ELF
 `libmyc.a`（`--lib`/`--no-libc`/`--workdir` 可调）。外部模块
 （stdio、t、c）不产生目标文件。
 
+**宿主机运行**：`build.py`/`make p2l-exe` 链的是 libmyc.a +
+MyOS syscall ABI（`int 0x80`，eax=(class<<8)|op）——在宿主机上
+该 ABI 落到 Linux ia32 兼容表，IO 全哑（printf 无输出、scanf
+返回 -1）。要在宿主机真正跑起来，用真 glibc 链接：
+
+```bash
+make p2l IN=test.py OUT=/tmp/t.ll P2L_DEBUG=-g   # 或不加 -g
+llc-14 -filetype=obj -o /tmp/t.o /tmp/t.ll        # -g 时走 .s+asmfix
+# -g 完整链：llc -filetype=asm -frame-pointer=all → asmfix.py → llvm-mc-14 -triple=i386
+gcc -m32 -no-pie /tmp/t.o -o /tmp/t                # 链 glibc
+printf '10 5\n' | /tmp/t                           # IO 正常
+```
+
+已固化为 `make p2l-host IN=<input.py> [OUT=<out>] [P2L_DEBUG=-g]`
+（单文件，不收集依赖；`stdio.printf` 等 extern 直接落到 glibc）。
+`-no-pie` 必须：i386 glibc 的 `__libc_start_main` 假设非 PIE 装载。
+
 **调试信息**：`main.py`/`build.py` 加 `-g` 生成 DWARF（v4）——
 每个编译单元一个 CU，函数/参数/局部变量/全局变量带 DIE，
 逐语句行号表。ELF 里 `gdb` 可直接 `break main`、`info locals`、

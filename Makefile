@@ -186,8 +186,8 @@ P2L_LLC_DEBUG = $(if $(P2L_DEBUG),-frame-pointer=all,)
 LLVM_MC ?= llvm-mc-14
 LLC ?= llc-14
 p2l:
-	@test -n "$(IN)" || { echo "usage: make p2l IN=<input.py> [OUT=<output.ll>]"; exit 1; }
-	$(P2L) $(IN) $(if $(OUT),-o $(OUT),)
+	@test -n "$(IN)" || { echo "usage: make p2l IN=<input.py> [OUT=<output.ll>] [P2L_DEBUG=-g]"; exit 1; }
+	$(P2L) $(P2L_DEBUG) $(IN) $(if $(OUT),-o $(OUT),)
 
 # p2l 完整流水线：.py -> .ll -> .o -> .elf（链 libmyc.a，入口 _start）
 # 用法: make p2l-exe IN=tools/p2l/example/test.py [OUT=build/test.elf]
@@ -198,6 +198,24 @@ p2l-exe: $(LIBMYC_A)
 	$(LLC) -filetype=obj -o $(BUILD_DIR)/p2l-tmp.o $(BUILD_DIR)/p2l-tmp.ll
 	$(LD) -m elf_i386 -nostdlib -e _start -o $(if $(OUT),$(OUT),$(BUILD_DIR)/p2l.elf) \
 		$(BUILD_DIR)/p2l-tmp.o $(LIBMYC_A)
+
+# p2l 宿主机可执行：.py -> .ll -> .o -> gcc -m32 -no-pie 链 glibc。
+# 注意区别于 p2l-exe：后者链 libmyc.a 走 MyOS syscall ABI，
+# int 0x80 在宿主机落到 ia32 兼容表（IO 全哑）；本目标链接
+# 真 glibc，printf/scanf/malloc 正常工作。单文件，不收集依赖。
+# 用法: make p2l-host IN=tools/p2l/example/test.py [OUT=build/test-host] [P2L_DEBUG=-g]
+p2l-host:
+	@test -n "$(IN)" || { echo "usage: make p2l-host IN=<input.py> [OUT=<output>] [P2L_DEBUG=-g]"; exit 1; }
+	mkdir -p $(BUILD_DIR)
+	$(P2L) $(P2L_DEBUG) $(IN) -o $(BUILD_DIR)/p2l-host.ll
+ifeq ($(P2L_DEBUG),-g)
+	$(LLC) -filetype=asm $(P2L_LLC_DEBUG) -o $(BUILD_DIR)/p2l-host.s $(BUILD_DIR)/p2l-host.ll
+	python3 tools/p2l/asmfix.py $(BUILD_DIR)/p2l-host.s $(BUILD_DIR)/p2l-host.fix.s
+	$(LLVM_MC) -triple=i386 -filetype=obj -o $(BUILD_DIR)/p2l-host.o $(BUILD_DIR)/p2l-host.fix.s
+else
+	$(LLC) -filetype=obj -o $(BUILD_DIR)/p2l-host.o $(BUILD_DIR)/p2l-host.ll
+endif
+	gcc -m32 -no-pie -o $(if $(OUT),$(OUT),$(BUILD_DIR)/p2l-host) $(BUILD_DIR)/p2l-host.o
 
 # 编译 p2l 内核源：src/**/*.py -> .ll -> .o（--root src 使
 # `import drivers.pic` / `from drivers.pic import f` 这类绝对导入可用；
