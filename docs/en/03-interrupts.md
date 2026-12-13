@@ -19,7 +19,7 @@ for the PIC lines, and a DPL=3 gate for `int 0x80` so Ring 3 can invoke
 syscalls. Gate descriptors reference the stub addresses exported by
 `boot/interrupt.asm`.
 
-## PIC (`src/drivers/pic.c`)
+## PIC (`src/drivers/pic.py`（p2l；C 原文存档于 oldc/drivers/pic.c）)
 
 The master/slave 8259 pair is remapped (`pic_remap()`) so IRQ0–15 do not
 collide with CPU exceptions. `pic_set_mask`/`pic_clear_mask` control

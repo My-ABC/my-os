@@ -27,11 +27,13 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertEqual(text.count('"Nd"(port)'), 6)
 
     def test_pic_maps_slave_eoi_and_masks_by_controller(self):
-        text = source("src/drivers/pic.c")
-        self.assertIn("irq < 8 ? PIC1_DATA : PIC2_DATA", text)
-        body = function_body(text, "pic_send_eoi")
-        self.assertIn("if (irq >= 8)", body)
-        self.assertIn("outb(PIC1_COMMAND, PIC_EOI)", body)
+        # pic 驱动已由 p2l 重写（src/drivers/pic.py）；C 原文存档于
+        # oldc/drivers/pic.c
+        text = source("src/drivers/pic.py")
+        self.assertIn("PIC1_DATA if irq < 8 else PIC2_DATA", text)
+        self.assertIn("irq -= 8", text)
+        self.assertIn("io.outb(PIC2_COMMAND, PIC_EOI)", text)
+        self.assertIn("io.outb(PIC1_COMMAND, PIC_EOI)", text)
 
     def test_pit_programs_channel_zero_and_exposes_monotonic_tick_updates(self):
         text = source("src/drivers/pit.c")
