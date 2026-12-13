@@ -123,6 +123,15 @@ def main() -> t.CInt32:
     vni: t.CInt32 = vn                  # void* -> int（ptrtoint）
     stdio.printf("null check = %d\n", vni)
 
+    # *p 解引用（ast.Starred）：读 / 写 / 指针间拷贝 / 实参
+    # （注意：*p 不是合法 Python，复合表达式用 c.getval(p)）
+    dp: t.CInt32 | t.CPtr = c.getadr(x)
+    dv: t.CInt32 = *dp                  # 读：等价 c.getval(dp)
+    *dp = dv + 5                        # 写：解引用赋值（x += 5）
+    dq: t.CInt32 | t.CPtr = c.getadr(y)
+    *dq = *dp                           # 指针间拷贝：y = x
+    stdio.printf("deref dv=%d x=%d dq=%d\n", dv, c.getval(dp), *dq)
+
     # 递归 fib：输入 1..10
     fib_n: t.CInt32
     while True:
