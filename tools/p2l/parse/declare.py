@@ -99,7 +99,8 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     gen.vtypes[-1][name] = ty
     gen.mark(alloca, sign)
     if gen.debug:
-        gen._dbg.declare_var(alloca, name, ty, sign, node.lineno)
+        gen._dbg.declare_var(alloca, name, ty, sign, node.lineno,
+                             ctype.type_label(node.annotation))
     if node.value is not None:
         gen._store_name(name, expr.emit(node.value, gen))
     return gen

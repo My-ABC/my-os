@@ -53,6 +53,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.debug = False                 # -g：生成 DWARF 调试信息
         self._dbg = None                   # dbg.DebugInfo（lazy）
         self._dbg_line = 0                 # 当前语句行号（_stmt 更新）
+        self._dbg_col = 0                  # 当前语句列号（1-based，_stmt 更新）
 
     def get(self) -> str:
         if self.debug and self._dbg is not None:
@@ -75,12 +76,14 @@ class GeneratorLLVM(ast.NodeVisitor):
     def _dbg_loc(self):
         # 当前语句行号 -> DILocation；模块级/无 debug 时返回 None
         d = self._dbg
-        if d is None or d.scope_sp is None:
+        if d is None or d.scope_sp is None or not self._dbg_line:
             return None
-        return d.location(self._dbg_line)
+        return d.location(self._dbg_line, self._dbg_col)
 
     def _stmt(self, node: ast.stmt) -> None:
         self._dbg_line = getattr(node, 'lineno', self._dbg_line)
+        # ast col_offset 是 0-based UTF-8 字节偏移；DWARF 列号 1-based
+        self._dbg_col = getattr(node, 'col_offset', 0) + 1
         # Ellipsis 占位跳过，其余交给 visit 分发
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) \
                 and node.value.value is Ellipsis:

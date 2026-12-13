@@ -47,33 +47,38 @@ class DebugInfo:
     def _di(self, kind: str, ops: dict, distinct: bool = False):
         return self.module.add_debug_info(kind, ops, is_distinct=distinct)
 
-    def di_type(self, ty: ir.Type, sign: bool = False):
-        key = (str(ty), bool(sign))
+    def di_type(self, ty: ir.Type, sign: bool = False,
+                name: str | None = None):
+        # name：p2l 注解名（t.CInt8 等），缺省回退 C 类型名
+        key = (str(ty), bool(sign), name)
         hit = self._types.get(key)
         if hit is not None:
             return hit
         if isinstance(ty, ir.IntType):
-            name, enc = _INT_TYPES.get(
+            cname, enc = _INT_TYPES.get(
                 (ty.width, sign), (f'int{ty.width}', 'DW_ATE_signed'))
             t = self._di('DIBasicType', {
-                'name': name, 'size': ty.width,
+                'name': name or cname, 'size': ty.width,
                 'encoding': ir.DIToken(enc)})
         elif isinstance(ty, ir.FloatType):
             t = self._di('DIBasicType', {
-                'name': 'float', 'size': 32,
+                'name': name or 'float', 'size': 32,
                 'encoding': ir.DIToken('DW_ATE_float')})
         elif isinstance(ty, ir.DoubleType):
             t = self._di('DIBasicType', {
-                'name': 'double', 'size': 64,
+                'name': name or 'double', 'size': 64,
                 'encoding': ir.DIToken('DW_ATE_float')})
         elif isinstance(ty, ir.PointerType):
-            t = self._di('DIDerivedType', {
+            ops = {
                 'tag': ir.DIToken('DW_TAG_pointer_type'),
-                'baseType': self.di_type(ty.pointee), 'size': 32})
+                'baseType': self.di_type(ty.pointee), 'size': 32}
+            if name:
+                ops['name'] = name
+            t = self._di('DIDerivedType', ops)
         elif isinstance(ty, ir.VoidType):
-            t = self._di('DIBasicType', {'name': 'void', 'size': 0})
+            t = self._di('DIBasicType', {'name': name or 'void', 'size': 0})
         else:
-            t = self._di('DIBasicType', {'name': str(ty), 'size': 0})
+            t = self._di('DIBasicType', {'name': name or str(ty), 'size': 0})
         self._types[key] = t
         return t
 
@@ -84,13 +89,30 @@ class DebugInfo:
     # ---------- 模块级 ----------
 
     def begin_module(self, tree: ast.Module) -> None:
-        # 预扫描模块级 AnnAssign 全局 -> CU 的 globals 列表。
-        # DIGlobalVariable 不含 scope（验证器允许缺省），因此可以在
-        # CU 创建前先生成元数据，避开 CU<->GV 的循环依赖。
         path = os.path.abspath(self.gen.cur_file or '<input>')
         self.file = self._di('DIFile', {
             'filename': os.path.basename(path),
             'directory': os.path.dirname(path)})
+        ops = {
+            'language': ir.DIToken('DW_LANG_C99'), 'file': self.file,
+            'producer': 'p2l', 'isOptimized': False, 'runtimeVersion': 0,
+            'emissionKind': ir.DIToken('FullDebug'),
+            'splitDebugInlining': False,
+            'nameTableKind': ir.DIToken('None'),
+        }
+        gvs = self._scan_globals(tree)
+        if gvs:
+            ops['globals'] = gvs
+        mfile = self._scan_macros(tree)
+        if mfile is not None:
+            # CU.macros 是 DIMacroFile 的元组（验证器要求 MDTuple）
+            ops['macros'] = [mfile]
+        self.cu = self._di('DICompileUnit', ops, distinct=True)
+
+    def _scan_globals(self, tree: ast.Module) -> list:
+        # 预扫描模块级 AnnAssign 全局 -> CU 的 globals 列表。
+        # DIGlobalVariable 不含 scope（验证器允许缺省），因此可以在
+        # CU 创建前先生成元数据，避开 CU<->GV 的循环依赖。
         gvs = []
         for stmt in tree.body:
             if not (isinstance(stmt, ast.AnnAssign)
@@ -101,25 +123,40 @@ class DebugInfo:
             try:
                 ann, quals = ctype.split_quals(stmt.annotation)
                 ty, sign = ctype.ir_type_sign(ann)
+                label = ctype.type_label(stmt.annotation)
             except Exception:
                 continue   # 非法注解由 declare 正常报错，这里跳过
             gv = self._di('DIGlobalVariable', {
                 'name': stmt.target.id, 'file': self.file,
-                'line': stmt.lineno, 'type': self.di_type(ty, sign),
+                'line': stmt.lineno,
+                'type': self.di_type(ty, sign, label),
                 'isLocal': 'Static' in quals, 'isDefinition': True},
                 distinct=True)
             gvs.append(self._di('DIGlobalVariableExpression', {
                 'var': gv, 'expr': self.expr_di()}))
-        ops = {
-            'language': ir.DIToken('DW_LANG_C99'), 'file': self.file,
-            'producer': 'p2l', 'isOptimized': False, 'runtimeVersion': 0,
-            'emissionKind': ir.DIToken('FullDebug'),
-            'splitDebugInlining': False,
-            'nameTableKind': ir.DIToken('None'),
-        }
-        if gvs:
-            ops['globals'] = gvs
-        self.cu = self._di('DICompileUnit', ops, distinct=True)
+        return gvs
+
+    def _scan_macros(self, tree: ast.Module):
+        # c.Define -> .debug_macinfo（DWARF -g3 等价物）。
+        # 只收本文件的定义；from-import 的宏不重复发（.pyi 无 CU，
+        # 其宏本就无处安放——v1 限制）。
+        nodes = []
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.AnnAssign)
+                    and isinstance(node.target, ast.Name)
+                    and _is_define_ann(node.annotation)):
+                continue
+            v = node.value
+            if isinstance(v, ast.Constant) and isinstance(v.value, int):
+                nodes.append(self._di('DIMacro', {
+                    'type': ir.DIToken('DW_MACINFO_define'),
+                    'line': node.lineno, 'name': node.target.id,
+                    'value': str(v.value)}))
+        if not nodes:
+            return None
+        return self._di('DIMacroFile', {
+            'type': ir.DIToken('DW_MACINFO_start_file'),
+            'file': self.file, 'line': 1, 'nodes': nodes})
 
     def finish(self) -> None:
         # llvm-as/llc 丢弃缺 "Debug Info Version" flag 的调试元数据
@@ -132,16 +169,23 @@ class DebugInfo:
     # ---------- 函数 / 变量 / 位置 ----------
 
     def subprogram(self, node: ast.FunctionDef, ret_ir: ir.Type,
-                   ret_sign: bool,
-                   params: list[tuple[ir.Type, bool]]) -> object:
-        types = [self.di_type(ret_ir, ret_sign)] + \
-            [self.di_type(t, s) for t, s in params]
+                   ret_sign: bool, ret_label: str | None,
+                   params: list[tuple[ir.Type, bool, str | None]],
+                   internal: bool = False) -> object:
+        types = [self.di_type(ret_ir, ret_sign, ret_label)] + \
+            [self.di_type(t, s, l) for t, s, l in params]
         st = self._di('DISubroutineType', {'types': types})
+        # DW_AT_external 由 DISPFlagLocalToUnit 控制（llc 看
+        # isLocalToUnit()）；多 flag 用 `|` 分隔的单字段写法
+        flags = 'DISPFlagDefinition'
+        if internal:
+            flags = 'DISPFlagLocalToUnit | ' + flags
         sp = self._di('DISubprogram', {
             'name': node.name, 'linkageName': node.name,
             'scope': self.cu, 'unit': self.cu,
             'file': self.file, 'line': node.lineno,
-            'type': st, 'spFlags': ir.DIToken('DISPFlagDefinition')},
+            'type': st, 'isLocal': internal,
+            'spFlags': ir.DIToken(flags)},
             distinct=True)
         self.scope_sp = sp
         return sp
@@ -149,18 +193,20 @@ class DebugInfo:
     def leave_subprogram(self) -> None:
         self.scope_sp = None
 
-    def location(self, line: int):
+    def location(self, line: int, col: int = 0):
         line = line or 0
-        hit = self._locs.get(line)
+        key = (line, col or 0)
+        hit = self._locs.get(key)
         if hit is None:
             hit = self._di('DILocation', {
-                'line': line, 'column': 0,
+                'line': line, 'column': col or 0,
                 'scope': self.scope_sp, 'inlinedAt': None})
-            self._locs[line] = hit
+            self._locs[key] = hit
         return hit
 
     def declare_var(self, ptr: ir.Value, name: str, ty: ir.Type,
-                    sign: bool, line: int) -> None:
+                    sign: bool, line: int,
+                    tyname: str | None = None) -> None:
         # llvm.dbg.declare(metadata ptr, metadata var, metadata expr)
         # 位置不限——GDB 按 alloca 地址解析，不要求在 entry 块
         if self._dbgdecl is None:
@@ -171,7 +217,7 @@ class DebugInfo:
         dv = self._di('DILocalVariable', {
             'name': name, 'scope': self.scope_sp,
             'file': self.file, 'line': line or 0,
-            'type': self.di_type(ty, sign)})
+            'type': self.di_type(ty, sign, tyname)})
         self.gen.builder.call(
             self._dbgdecl,
             [ir.MetaDataArgument(ptr), dv, self.expr_di()])

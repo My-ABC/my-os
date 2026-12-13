@@ -28,7 +28,8 @@ def _linkage(node: ast.FunctionDef) -> str:
 
 
 def _signature(node: ast.FunctionDef):
-    # 返回 (ret_ir, ret_void, ret_sign, param_tys, param_infos)
+    # 返回 (ret_ir, ret_void, ret_sign, ret_label,
+    #       param_tys, param_infos[(name, ty, sign, label)])
     a: ast.arguments = node.args
     if (a.kwonlyargs or a.vararg or a.kwarg
             or a.defaults or a.kw_defaults):
@@ -44,20 +45,24 @@ def _signature(node: ast.FunctionDef):
         ret_ir = ir.VoidType()
         ret_sign = False
         ret_void = True
+        ret_label = None
     else:
         ret_ir, ret_sign = ctype.ir_type_sign(node.returns)
         ret_void = isinstance(ret_ir, ir.VoidType)
+        ret_label = ctype.type_label(node.returns)
 
     param_tys: list[ir.Type] = []
-    param_infos: list[tuple[str, ir.Type, bool]] = []
+    param_infos: list[tuple[str, ir.Type, bool, str | None]] = []
     for p in params:
         ty, sign = ctype.ir_type_sign(p.annotation)
         if isinstance(ty, ir.VoidType):
             raise ValueError(
                 f"{node.name}: parameter '{p.arg}' cannot be void")
         param_tys.append(ty)
-        param_infos.append((p.arg, ty, sign))
-    return ret_ir, ret_void, ret_sign, param_tys, param_infos
+        param_infos.append(
+            (p.arg, ty, sign, ctype.type_label(p.annotation)))
+    return (ret_ir, ret_void, ret_sign, ret_label,
+            param_tys, param_infos)
 
 
 def predeclare(node: ast.Module, gen: 'GeneratorLLVM') -> None:
@@ -73,7 +78,8 @@ def predeclare(node: ast.Module, gen: 'GeneratorLLVM') -> None:
             raise ValueError(f'{stmt.name}: redefinition')
         seen.add(stmt.name)
         try:
-            ret_ir, _, ret_sign, param_tys, param_infos = _signature(stmt)
+            ret_ir, _, ret_sign, _, param_tys, param_infos = \
+                _signature(stmt)
         except Exception:
             continue
         gen.funcs[stmt.name] = ir.Function(
@@ -85,7 +91,8 @@ def predeclare(node: ast.Module, gen: 'GeneratorLLVM') -> None:
 def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     if gen.in_func:
         raise ValueError(f'{node.name}: nested functions not supported')
-    ret_ir, ret_void, ret_sign, param_tys, param_infos = _signature(node)
+    (ret_ir, ret_void, ret_sign, ret_label,
+     param_tys, param_infos) = _signature(node)
 
     gen.ret_void = ret_void
     gen.func_sign[node.name] = ret_sign
@@ -101,21 +108,27 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
                          node.name)
         gen.funcs[node.name] = fn
         gen.func_params[node.name] = [p[0] for p in param_infos]
-    fn.linkage = _linkage(node)
+    linkage = _linkage(node)
+    fn.linkage = linkage
     entry = fn.append_basic_block('entry')
     if gen.debug:
         sp = gen._dbg.subprogram(
-            node, ret_ir, ret_sign,
-            [(t, s) for _, t, s in param_infos])
+            node, ret_ir, ret_sign, ret_label,
+            [(t, s, l) for _, t, s, l in param_infos],
+            internal=(linkage == 'internal'))
         fn.set_metadata('dbg', sp)
         gen.builder = dbg.wrap_builder(ir.IRBuilder(entry), gen)
     else:
         gen.builder = ir.IRBuilder(entry)
+    # prologue（参数 alloca/store）归属 def 行：避免拿到上一函数
+    # 末语句的陈旧行号或初始 0
+    gen._dbg_line = node.lineno
+    gen._dbg_col = node.col_offset + 1
     gen.in_func = True
     gen.enter_scope()
     # 参数 -> entry alloca + store：与普通变量同构（可赋值、可 byref）。
     # entry 块此刻为空，alloca/store 自然成为首批指令。
-    for arg, (pname, ty, sign) in zip(fn.args, param_infos):
+    for arg, (pname, ty, sign, plabel) in zip(fn.args, param_infos):
         for outer in reversed(gen.vars[:-1]):
             if pname in outer:
                 print(f"[P2L Warning] Line {node.lineno}: Parameter "
@@ -125,7 +138,8 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         alloca = gen.builder.alloca(ty, name=pname)
         gen.builder.store(gen.coerce(arg, ty), alloca)
         if gen.debug:
-            gen._dbg.declare_var(alloca, pname, ty, sign, node.lineno)
+            gen._dbg.declare_var(alloca, pname, ty, sign, node.lineno,
+                                 plabel)
         gen.vars[-1][pname] = alloca
         gen.signs[-1][pname] = sign
         gen.vtypes[-1][pname] = ty

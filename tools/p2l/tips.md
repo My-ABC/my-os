@@ -121,9 +121,17 @@ python3 tools/p2l/build.py main.py -o app.elf  # 多文件项目 -> ELF
 **调试信息**：`main.py`/`build.py` 加 `-g` 生成 DWARF（v4）——
 每个编译单元一个 CU，函数/参数/局部变量/全局变量带 DIE，
 逐语句行号表。ELF 里 `gdb` 可直接 `break main`、`info locals`、
-`list` 对照源码。v1 限制：行号粒度到**语句**（块内表达式共享
-该语句行号）；无列号；`.pyi` 存根不产生调试信息；extern 声明
-无 DWARF（与 C 声明一致）。
+`list` 对照源码。列号取语句 `col_offset`（1-based）——
+llvm-symbolizer/lldb 可用 `file:line:col`；gdb 的 linespec
+不支持列号（gdb 自身限制）。`c.Define` 宏会写入
+`.debug_macinfo`（DWARF `-g3` 等价物，含定义行号）——
+llvm-dwarfdump/readelf 可查；注意 gdb 对宏信息的支持本身
+就很有限（连 gcc `-g3` 的 `.debug_macro` 也查不到）。
+v1 限制：行号粒度到**语句**（块内表达式共享该语句位置）；
+宏只收本文件 `c.Define`（`.pyi`/from-import 的宏不重复发）；
+`.pyi` 存根不产生调试信息；extern 声明无 DWARF。类型名用
+p2l 注解原文（`t.CInt8`、`t.CPtr | t.CInt32`，剥离 quals 后
+unparse），`ptype`/`info locals` 直接显示 p2l 类型。
 
 **内核调试**：`make build P2L_DEBUG=-g` 让 `src/**/*.py` 带
 DWARF 进 `myos.bin`，配 QEMU gdbstub 直接源码级调内核：

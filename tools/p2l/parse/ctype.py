@@ -147,3 +147,13 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
 
 def ir_type(ann: ast.expr | None) -> ir.Type:
     return ir_type_sign(ann)[0]
+
+
+def type_label(ann: ast.expr | None) -> str | None:
+    # 注解 -> DWARF 类型名（剥离 c.Static/Volatile 等 quals 后
+    # 取源码文本，如 't.CInt8'、't.CPtr | t.CUInt8'）。失败返回 None。
+    try:
+        ann, _ = split_quals(ann)
+        return ast.unparse(ann) if ann is not None else None
+    except Exception:
+        return None
