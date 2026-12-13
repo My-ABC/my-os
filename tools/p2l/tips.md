@@ -225,6 +225,11 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
 - `t.CVoid`：仅作返回注解（`-> t.CVoid` 等价于省略）；
   `t.CVoid | t.CPtr` = `void*`（LLVM `i8*`），可继续叠 `CPtr` 得 `void**`
 - **裸 `t.CPtr` = `void*`**（`i8*`）；`t.CPtr | t.CPtr` = `void**`
+- **`t.CPtr[T]` = 指向 T 的指针**（等价 `T | t.CPtr`）：
+  `t.CPtr[t.CInt32]` = `int*`、`t.CPtr[t.CCharPtr]` = `char**`、
+  `t.CPtr[t.CPtr[t.CInt32]]` = `int**`、`t.CPtr[t.CVoid]` = `void*`；
+  可与 `|` 链组合（`t.CPtr[t.CInt32] | t.CPtr` = `int**`），
+  slice 内多基类型报错；字符串注解同样支持
 - **`t.CCharPtr` = `char*` 别名**（`i8*`，等价 `t.CChar | t.CPtr`）；
   可继续叠 `| t.CPtr` 得 `char**`
 - 指针互转/与整数互转自动 coerce（`bitcast`/`inttoptr`/`ptrtoint`），
@@ -330,10 +335,21 @@ expl: c.Extern[t.CInt32] = 3             # 显式 external（与默认相同）
 ticks: c.Volatile[t.CInt32] = 0          # volatile：每次访存生成 volatile 访存
 ticks2: t.CInt32 | c.Volatile = 0        # | 链内裸写法，等价上一行
 ticks3: c.Static[c.Volatile | t.CUInt32] = 0  # 资格可叠加/混排
+KMAX: t.CConst[t.CInt32] = 42        # const：模块级 -> LLVM constant (.rodata)
+MASK: t.CInt32 | t.CConst = 0xFF     # | 链内裸写法等价
 ```
 
 - 仅**模块级**变量可用 linkage 资格（`c.Static`/`c.Extern`）；函数内
-  alloca 无 linkage 概念，用了报错。`c.Volatile` 两级皆可
+  alloca 无 linkage 概念，用了报错。`c.Volatile`/`t.CConst` 两级皆可
+- **`t.CConst`**：`t.CConst[T]` 或 `T | t.CConst`。
+  - 模块级全局 → `@x = constant`（进 `.rodata`，nm 显示 `R`）
+  - 函数参数/返回注解接受但忽略（C 里顶层 const 本就是 no-op）；
+    `c.Volatile` 等其它资格在参数/返回仍报错
+  - **局部变量**接受但无 LLVM 效果（alloca 不能是 constant）；
+    对 const 全局的二次赋值不做编译期检查（LLVM 层面是只读内存，
+    写入属未定义行为）
+  - `const T *p` 的指针目标 const：LLVM 不透明指针下无差异，
+    `t.CConst[t.CCharPtr]` 与 `t.CCharPtr` 生成相同 IR
 - `c.Static` 全局与 `@c.Static` 函数同规则：`_collect` 不收录，
   `from m import priv` 报 "no exported name"，`m.priv` 报 "no name"
 - **`c.Volatile`**：对该变量的每次直接读写生成 `load volatile` /

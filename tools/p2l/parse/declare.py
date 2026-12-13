@@ -43,7 +43,7 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             break
 
     if not gen.in_func:
-        if quals - {'Static', 'Extern', 'Volatile'}:
+        if quals - {'Static', 'Extern', 'Volatile', 'Const'}:
             raise ValueError('line %d: unsupported type qualifier'
                              % node.lineno)
         # 模块级 -> LLVM global（初始化必须是常量）；
@@ -73,6 +73,8 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             g.linkage = 'internal'
         if 'Volatile' in quals:
             gen.volatiles.add(g.name)
+        if 'Const' in quals:
+            g.global_constant = True   # @x = constant -> .rodata
         g.initializer = init
         scope[name] = g
         gen.signs[-1][name] = sign

@@ -10,15 +10,28 @@ from llvmlite import ir
 _QUALS = {'Static', 'Extern', 'Volatile'}
 
 
+def _qual_name(n: ast.expr) -> str | None:
+    # c.Static/c.Extern/c.Volatile（c 命名空间限定词）或
+    # t.CConst[T] / | t.CConst（t 命名空间 const 限定词）
+    if not (isinstance(n, ast.Attribute)
+            and isinstance(n.value, ast.Name)):
+        return None
+    if n.value.id == 'c' and n.attr in _QUALS:
+        return n.attr
+    if n.value.id == 't' and n.attr == 'CConst':
+        return 'Const'
+    return None
+
+
 def _is_qual_attr(n: ast.expr) -> bool:
-    # 裸 c.Q（无下标）：t.CInt32 | c.Volatile 中的 c.Volatile
-    return (isinstance(n, ast.Attribute) and n.attr in _QUALS
-            and isinstance(n.value, ast.Name) and n.value.id == 'c')
+    # 裸限定词（无下标）：t.CInt32 | c.Volatile / | t.CConst 中的形式
+    return _qual_name(n) is not None
 
 
 def _is_qual_sub(n: ast.expr) -> bool:
-    # c.Q[...] 包装：c.Volatile[t.CInt32]
-    return (isinstance(n, ast.Subscript) and _is_qual_attr(n.value))
+    # 限定词[...] 包装：c.Volatile[t.CInt32] / t.CConst[t.CInt32]
+    return (isinstance(n, ast.Subscript)
+            and _qual_name(n.value) is not None)
 
 
 def _flat_or(n: ast.expr) -> list[ast.expr]:
@@ -45,7 +58,7 @@ def split_quals(ann: ast.expr | None) -> tuple[ast.expr | None, frozenset]:
                 break
             continue
         if _is_qual_sub(ann):
-            quals.add(ann.value.attr)
+            quals.add(_qual_name(ann.value))
             ann = ann.slice
             continue
         parts = _flat_or(ann)
@@ -53,7 +66,7 @@ def split_quals(ann: ast.expr | None) -> tuple[ast.expr | None, frozenset]:
         if not qparts:
             break
         for p in qparts:
-            quals.add(p.attr)
+            quals.add(_qual_name(p))
         tparts = [p for p in parts if not _is_qual_attr(p)]
         if not tparts:
             raise ValueError('type qualifier without a base type, '
@@ -106,6 +119,15 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
         if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr):
             flat(n.left)
             flat(n.right)
+        elif (isinstance(n, ast.Subscript)
+              and isinstance(n.value, ast.Attribute)
+              and isinstance(n.value.value, ast.Name)
+              and n.value.value.id == 't'
+              and n.value.attr == 'CPtr'):
+            # t.CPtr[T] -> T | t.CPtr：slice 并入链内再补一级指针，
+            # t.CPtr[t.CPtr[t.CInt32]] 嵌套自然得 i32**
+            flat(n.slice)
+            parts.append(n.value)
         else:
             parts.append(n)
 

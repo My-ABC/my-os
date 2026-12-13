@@ -1,8 +1,7 @@
 import t, c
 import stdio # type: ignore
 
-# hello.c 的 p2l 版本：argc/argv 暂不支持（无 char**/字符串值），
-# 只保留问候输出
-def main() -> t.CInt32:
+def main(argc: t.CInt32, argv: t.CPtr[t.CCharPtr]) -> t.CInt32:
     stdio.printf("mini-libc hello from Ring 3 (via p2l)\n")
+    stdio.printf("argc=%d argv0=%s\n", argc, argv[0])
     return 0

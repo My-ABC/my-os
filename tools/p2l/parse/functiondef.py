@@ -47,14 +47,23 @@ def _signature(node: ast.FunctionDef):
         ret_void = True
         ret_label = None
     else:
-        ret_ir, ret_sign = ctype.ir_type_sign(node.returns)
+        ann, quals = ctype.split_quals(node.returns)
+        if quals - {'Const'}:
+            raise ValueError(
+                f"{node.name}: unsupported qualifier on return type")
+        ret_ir, ret_sign = ctype.ir_type_sign(ann)
         ret_void = isinstance(ret_ir, ir.VoidType)
         ret_label = ctype.type_label(node.returns)
 
     param_tys: list[ir.Type] = []
     param_infos: list[tuple[str, ir.Type, bool, str | None]] = []
     for p in params:
-        ty, sign = ctype.ir_type_sign(p.annotation)
+        ann, quals = ctype.split_quals(p.annotation)
+        if quals - {'Const'}:
+            raise ValueError(
+                f"{node.name}: unsupported qualifier on parameter "
+                f"'{p.arg}'")
+        ty, sign = ctype.ir_type_sign(ann)
         if isinstance(ty, ir.VoidType):
             raise ValueError(
                 f"{node.name}: parameter '{p.arg}' cannot be void")

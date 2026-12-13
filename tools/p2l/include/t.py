@@ -35,7 +35,9 @@ type CULong     = Any
 type CULongLong = Any
 type CFloat     = Any
 type CDouble    = Any
-type CPtr       = Any
+# t.CPtr 裸用 = void*；t.CPtr[T] = 指向 T 的指针（等价 T | t.CPtr）
+class CPtr[T]:
+    pass
 type CCharPtr   = Any          # char* 别名 = t.CChar | t.CPtr
 type CArray     = Any
 type CVoid      = Any          # 仅函数返回注解：-> t.CVoid 等价于省略
@@ -43,6 +45,12 @@ type CVoid      = Any          # 仅函数返回注解：-> t.CVoid 等价于省
 
 # t.CArrayN[N] -> [N]
 class CArrayN[T]:
+    pass
+
+
+# t.CConst[T] 或 | 链内裸 t.CConst：const 限定词。
+# 模块级全局 -> LLVM constant（.rodata）；参数/返回/局部变量忽略。
+class CConst[T]:
     pass
 
 
