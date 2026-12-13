@@ -73,11 +73,13 @@ def visit(node: ast.For, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
 
     # continue -> incr（自增后再判条件），break -> end
     gen.loops.append((incr_bb, end_bb))
+    gen.breaks.append(end_bb)
     gen.for_targets.append(tname)
     gen.builder.position_at_end(body_bb)
     _body(node.body, gen)
     gen.for_targets.pop()
     gen.loops.pop()
+    gen.breaks.pop()
     if not gen.builder.block.is_terminated:
         gen.builder.branch(incr_bb)
 

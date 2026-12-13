@@ -36,6 +36,7 @@ type CULongLong = Any
 type CFloat     = Any
 type CDouble    = Any
 type CPtr       = Any
+type CCharPtr   = Any          # char* 别名 = t.CChar | t.CPtr
 type CArray     = Any
 type CVoid      = Any          # 仅函数返回注解：-> t.CVoid 等价于省略
 

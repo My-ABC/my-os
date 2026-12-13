@@ -26,9 +26,11 @@ def visit(node: ast.While, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
 
     # 循环上下文：continue 回条件块，break 去结束块
     gen.loops.append((cond_bb, end_bb))
+    gen.breaks.append(end_bb)
     gen.builder.position_at_end(body_bb)
     _body(node.body, gen)
     gen.loops.pop()
+    gen.breaks.pop()
     if not gen.builder.block.is_terminated:
         gen.builder.branch(cond_bb)
     gen.builder.position_at_end(end_bb)
@@ -37,9 +39,9 @@ def visit(node: ast.While, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
 
 def visit_break(node: ast.Break, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     assert gen.builder is not None
-    if not gen.loops:
-        raise ValueError('break outside loop')
-    gen.builder.branch(gen.loops[-1][1])
+    if not gen.breaks:
+        raise ValueError('break outside loop/switch')
+    gen.builder.branch(gen.breaks[-1])
     return gen
 
 

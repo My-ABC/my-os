@@ -4,7 +4,7 @@ import re
 from llvmlite import ir
 
 from parse import (assign, declare, define_, expr, exprstmt, for_,
-                   functiondef, if_, import_, importfrom, module,
+                   functiondef, if_, import_, importfrom, match_, module,
                    return_, while_, with_)
 
 I32 = ir.IntType(32)
@@ -50,6 +50,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.ret_void = False
         self._str_id = 0
         self.loops: list[tuple[ir.Block, ir.Block]] = []  # (continue, break)
+        self.breaks: list[ir.Block] = []   # break 目标栈（循环/ switch 共用）
         self.for_targets: list[str] = []   # 外层 for 循环变量名（嵌套警告）
         self.volatiles: set[str] = set()   # LLVM 符号名：load/store 加 volatile
         self.debug = False                 # -g：生成 DWARF 调试信息
@@ -256,6 +257,9 @@ class GeneratorLLVM(ast.NodeVisitor):
 
     def visit_For(self, node: ast.For) -> 'GeneratorLLVM':
         return for_.visit(node, self)
+
+    def visit_Match(self, node: ast.Match) -> 'GeneratorLLVM':
+        return match_.visit(node, self)
 
     def visit_Break(self, node: ast.Break) -> 'GeneratorLLVM':
         return while_.visit_break(node, self)

@@ -225,6 +225,8 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
 - `t.CVoid`：仅作返回注解（`-> t.CVoid` 等价于省略）；
   `t.CVoid | t.CPtr` = `void*`（LLVM `i8*`），可继续叠 `CPtr` 得 `void**`
 - **裸 `t.CPtr` = `void*`**（`i8*`）；`t.CPtr | t.CPtr` = `void**`
+- **`t.CCharPtr` = `char*` 别名**（`i8*`，等价 `t.CChar | t.CPtr`）；
+  可继续叠 `| t.CPtr` 得 `char**`
 - 指针互转/与整数互转自动 coerce（`bitcast`/`inttoptr`/`ptrtoint`），
   如 `i32*` 赋给 `void*`、`p = 0` 当 NULL
 - **字符串注解**（前向引用）：`x: "t.CInt32"`、`def f(p: "t.CInt32")
@@ -277,7 +279,8 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | 表达式语句 | 仅 `f(...)` 调用（取副作用） |
 | `while cond:` | ✓ 仅函数内；`else` 子句不支持；alloca 提升到入口块 |
 | `for i in range(...)` | ✓ 仅函数内；循环变量须先声明；`else` 不支持 |
-| `break` / `continue` | ✓ 仅循环内（可嵌套，作用于最内层） |
+| `match x: case ...` | ✓ 仅函数内 = C `switch`（见下文） |
+| `break` / `continue` | ✓ 循环内和 switch 内（`break` 出最近的循环/switch；`continue` 只作用于循环） |
 | `x += 1` 等 AugAssign | ✓ `+= -= *= /= %= <<= >>= //= |= &= ^=`（`//=` 同 `/` 走 sdiv） |
 | `a = b = 1` 多目标、元组解包 | ✗ |
 | `assert`、`try`、`del`、`global` | ✗ |
@@ -520,3 +523,32 @@ for i in range(9, 0, -1):    # 9..1（负 step 自动反向）
 - 循环变量是外层已声明变量：循环结束后保留最后值（C 语义）
 - 嵌套 `for` 复用外层循环变量名会打 `[P2L Warning]`——内层会
   覆盖外层计数器（C/Python 同名绑定语义，通常是笔误）
+
+## `match` 语句（= C `switch`）
+
+借 Python `match`/`case` 语法实现 C switch，仅函数内，主题必须是
+整数类型：
+
+```python
+match scancode:
+    case 0x01:                      # 单值
+        handled = 1
+    case 0x3A | 0x3B:               # or-pattern：多值共享一个体
+        shift = 1
+        break
+    case -1:                        # 负值常量
+        handled = 2
+    case _:                         # default（位置即 C default 位置）
+        handled = 0
+```
+
+- **C 语义**：body 未遇 `break`/`return` 时向**源码序的下一个
+  label** fallthrough（含 default——`default:` 在 C 里只是一个
+  label，位置参与 fallthrough 链）；`break` 跳出整个 switch
+- 派发用 LLVM `switch` 指令（可降级为跳转表）；重复 case 值报错
+- `case _` 与 `case x`（捕获名）都作 default；多个 default 报错；
+  `case P as name` 按 P 匹配、忽略绑定名
+- **不支持**：guard（`case x if cond:`）、字符串/类/序列等非整型
+  pattern、`match` 在模块级
+- `break`/`continue` 作用域：switch 内 `break` 出 switch；switch
+  嵌在循环里时 `continue` 仍作用于外层循环（C 语义）

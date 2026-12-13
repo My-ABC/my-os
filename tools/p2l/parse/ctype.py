@@ -127,6 +127,12 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
             sign = name.startswith('CU')  # CUInt*/CUChar/CUShort/...
         elif name == 'CPtr':
             n_ptr += 1
+        elif name == 'CCharPtr':
+            # char* 别名 = t.CChar | t.CPtr（i8*）；可继续叠 CPtr -> char**
+            if base is not None or void_base:
+                raise ValueError('type expr has multiple base types')
+            base = ir.IntType(8)
+            n_ptr += 1
         elif name in ('CArray', 'CArrayN'):
             raise ValueError('array types not supported yet')
         elif name == 'CVoid':
