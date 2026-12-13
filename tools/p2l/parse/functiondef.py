@@ -126,6 +126,15 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     gen._dbg_col = node.col_offset + 1
     gen.in_func = True
     gen.enter_scope()
+    if gen.debug:
+        # def 行锚点：asmfix.py 依赖 .s 里存在一条 def 行的
+        # prologue_end .loc 来给函数序言补行号；无参函数没有
+        # 参数初始化指令，def 行会没有任何行表项。volatile
+        # 哑 store 不可被消除，保证机器码存在。仅 -g 时，
+        # 代价 1 alloca + 1 movb。
+        marker = gen.builder.alloca(ir.IntType(8), name='p2l_dbg_marker')
+        gen.volatiles.add(marker.name)
+        gen.builder.store(ir.Constant(ir.IntType(8), 0), marker)
     # 参数 -> entry alloca + store：与普通变量同构（可赋值、可 byref）。
     # entry 块此刻为空，alloca/store 自然成为首批指令。
     for arg, (pname, ty, sign, plabel) in zip(fn.args, param_infos):

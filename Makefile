@@ -180,6 +180,10 @@ test-lean:
 P2L ?= python3 tools/p2l/main.py
 # make build P2L_DEBUG=-g：p2l 源生成 DWARF（配合 qemu -s -S 用 gdb 调内核）
 P2L_DEBUG ?=
+# -g 时给 llc 加 frame-pointer：让 prologue 成为 gdb 可识别的
+# 标准帧序言（辅助回溯）；行号补丁由 asmfix.py 在 .s 层完成
+P2L_LLC_DEBUG = $(if $(P2L_DEBUG),-frame-pointer=all,)
+LLVM_MC ?= llvm-mc-14
 LLC ?= llc-14
 p2l:
 	@test -n "$(IN)" || { echo "usage: make p2l IN=<input.py> [OUT=<output.ll>]"; exit 1; }
@@ -203,7 +207,13 @@ p2l-exe: $(LIBMYC_A)
 $(BUILD_DIR)/%.o: src/%.py
 	mkdir -p $(dir $@)
 	$(P2L) --root src $(P2L_DEBUG) $< -o $(BUILD_DIR)/$*.ll
+ifeq ($(P2L_DEBUG),-g)
+	$(LLC) -filetype=asm $(P2L_LLC_DEBUG) -o $(BUILD_DIR)/$*.s $(BUILD_DIR)/$*.ll
+	python3 tools/p2l/asmfix.py $(BUILD_DIR)/$*.s $(BUILD_DIR)/$*.fix.s
+	$(LLVM_MC) -triple=i386 -filetype=obj -o $@ $(BUILD_DIR)/$*.fix.s
+else
 	$(LLC) -filetype=obj -o $@ $(BUILD_DIR)/$*.ll
+endif
 
 # 编译 C 文件
 $(BUILD_DIR)/%.o: src/%.c

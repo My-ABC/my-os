@@ -144,10 +144,21 @@ gdb myos.bin -ex 'target remote :1234' \
     -ex 'info locals' -ex 'list'
 ```
 
-已实测：`pic_remap` 断点命中、`mask1/mask2` 读出真实端口值、
-`list` 对照 `src/drivers/pic.py` 源码。注意 `break func` 停在
-函数首条 prologue 指令（无行号），`next` 会跳出函数——用
-`break file.py:行号` 或 `step`/`until` 代替。
+已实测：`break pic_remap` 停在 def 行（pic.py:11）、`next`
+逐语句步进、`mask1/mask2` 读出真实端口值、`list` 对照
+`src/drivers/pic.py` 源码。
+
+**prologue 行号**（缺陷 #1 已修）：llc 生成的序言指令没有
+`!dbg`，原本 `break func` 落在无行号指令上、`next` 跳出整个
+函数。修法分两层——`-g` 时 llc 加 `-frame-pointer=all`（gdb
+能识别标准帧序言）；`functiondef` 在 entry 放一条 volatile
+哑 store 挂 def 行（`p2l_dbg_marker`，为 asmfix 提供 def 行
+.prologue_end 锚点，无参函数没有参数初始化指令就没有 def 行
+行表项）；`tools/p2l/asmfix.py` 后处理 `.s`，把每个函数的
+`.loc F 0 0`（line-0 无行号标记）改写为其后首个 prologue_end
+`.loc` 的行/列。Makefile/build.py 在 `-g` 时走
+`llc -filetype=asm → asmfix → llvm-mc -triple=i386` 三步，
+非 `-g` 仍是 `-filetype=obj` 直出。
 
 ### 声明与宏
 

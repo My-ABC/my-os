@@ -110,7 +110,24 @@ def main() -> None:
         os.makedirs(os.path.dirname(ll_path), exist_ok=True)
         with open(ll_path, 'w') as f:
             f.write(ll)
-        run([LLC, '-filetype=obj', '-o', o_path, ll_path])
+        # -g 时：llc 出 .s -> asmfix.py 把函数序言的 line-0 行号改成
+        # def 行 -> llvm-mc 组装。frame-pointer 让 gdb 能识别 prologue。
+        # 非 debug 仍走 -filetype=obj 直出。
+        llc_args = [LLC]
+        if args.debug:
+            s_path = os.path.splitext(o_path)[0] + '.s'
+            fix_path = os.path.splitext(o_path)[0] + '.fix.s'
+            llc_args += ['-filetype=asm', '-frame-pointer=all',
+                         '-o', s_path, ll_path]
+            run(llc_args)
+            run(['python3', os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), 'asmfix.py'),
+                s_path, fix_path])
+            run(['llvm-mc', '-triple=i386', '-filetype=obj',
+                 '-o', o_path, fix_path])
+        else:
+            llc_args += ['-filetype=obj', '-o', o_path, ll_path]
+            run(llc_args)
         objects.append(o_path)
         print(f'p2l: {rel}')
 

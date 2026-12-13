@@ -68,8 +68,10 @@ class GeneratorLLVM(ast.NodeVisitor):
         # 不携带 volatile（v1 限制，见 tips.md）。
         for name in self.volatiles:
             ref = r'[@%]"?' + re.escape(name) + r'"?'
+            # 尾部可带 `, !dbg !N`（-g 时访存行都有调试标注）
             text = re.sub(
-                r'(?m)\b(load|store)(?=[^\n]*\* ' + ref + r'\s*$)',
+                r'(?m)\b(load|store)(?=[^\n]*\* ' + ref +
+                r'(?:\s*,\s*!dbg\s+!\d+)?\s*$)',
                 r'\1 volatile', text)
         return text
 
