@@ -49,10 +49,21 @@ class GeneratorLLVM(ast.NodeVisitor):
         self._str_id = 0
         self.loops: list[tuple[ir.Block, ir.Block]] = []  # (continue, break)
         self.for_targets: list[str] = []   # 外层 for 循环变量名（嵌套警告）
+        self.volatiles: set[str] = set()   # LLVM 符号名：load/store 加 volatile
 
     def get(self) -> str:
         # llvmlite 对 void 返回发射裸 `ret`，LLVM 汇编语法要求 `ret void`
-        return re.sub(r'(?m)^(\s*)ret\s*$', r'\1ret void', str(self.module))
+        text = re.sub(r'(?m)^(\s*)ret\s*$', r'\1ret void', str(self.module))
+        # llvmlite 的 LoadInstr/StoreInstr 不支持 volatile 标志，
+        # 在文本层给指向 volatile 符号的访存补 `volatile` 关键字。
+        # 仅匹配指针操作数为符号本体的直接访存；经指针/GEP 的访问
+        # 不携带 volatile（v1 限制，见 tips.md）。
+        for name in self.volatiles:
+            ref = r'[@%]"?' + re.escape(name) + r'"?'
+            text = re.sub(
+                r'(?m)\b(load|store)(?=[^\n]*\* ' + ref + r'\s*$)',
+                r'\1 volatile', text)
+        return text
 
     def _stmt(self, node: ast.stmt) -> None:
         # Ellipsis 占位跳过，其余交给 visit 分发

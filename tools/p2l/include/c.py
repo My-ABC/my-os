@@ -7,12 +7,36 @@ from typing import Any
 type Define = Any  # x: c.Define = expr -> #define x expr
 
 
-def Static(fn) -> Any:
-    ...  # @c.Static -> internal linkage（不导出给其它模块）
+class Static:
+    # 双用：@c.Static 装饰器（函数 internal linkage）/
+    #       c.Static[T] 注解（模块级全局 internal linkage）
+    def __init__(self, fn: Any = None) -> None: ...
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any: ...
+
+    @classmethod
+    def __class_getitem__(cls, item: Any) -> Any: ...
 
 
-def Extern(fn) -> Any:
-    ...  # @c.Extern -> external linkage（默认，可省略）
+class Extern:
+    # 同上；external 是默认，c.Extern[T] 只是显式写法
+    def __init__(self, fn: Any = None) -> None: ...
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any: ...
+
+    @classmethod
+    def __class_getitem__(cls, item: Any) -> Any: ...
+
+
+class Volatile:
+    # c.Volatile[T] 或 | 链内裸 c.Volatile：访存加 volatile 标志。
+    # 仅作用于直接变量访问；经指针间接访问不携带。
+    def __init__(self, fn: Any = None) -> None: ...
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any: ...
+
+    @classmethod
+    def __class_getitem__(cls, item: Any) -> Any: ...
 
 
 def byref(x) -> Any:

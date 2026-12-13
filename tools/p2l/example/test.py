@@ -6,6 +6,9 @@ false: c.Define = 0
 
 factor: t.CInt32 = 7
 vslot: t.CPtr              # void* 全局槽
+priv_count: c.Static[t.CInt32] = 0   # internal linkage：不导出
+pub_count: c.Extern[t.CInt32] = 100  # 显式 external（同默认）
+vreg: t.CInt32 | c.Volatile = 0      # volatile：每次访存不优化
 
 def abs_val(v: t.CInt32) -> t.CInt32:
     if v < 0:
@@ -143,6 +146,12 @@ def main() -> t.CInt32:
             stdio.printf("fib n must be 1..10, please input again\n")
 
     stdio.printf("fib(%d) = %d\n", fib_n, fib(fib_n))
+
+    # c.Static/c.Extern 类型注解版 linkage：模块级全局
+    priv_count += 1
+    pub_count += 1
+    vreg += 1
+    stdio.printf("priv=%d pub=%d vreg=%d\n", priv_count, pub_count, vreg)
 
     return 0
 

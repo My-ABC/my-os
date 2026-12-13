@@ -191,6 +191,38 @@ c.Define      # 注解型整型宏（仅模块级整型常量）
 `byref` 与 `getadr` 的 IR 效果一致，都是取地址；区别只在语法位置
 限制——`byref` 专给调用实参用，`getadr` 到处能用。
 
+### 类型注解版资格（linkage / volatile）
+
+```python
+pub: t.CInt32 = 1                        # 默认 external：可 import/限定访问
+priv: c.Static[t.CInt32] = 2             # internal：不导出，import/priv.x 均报错
+expl: c.Extern[t.CInt32] = 3             # 显式 external（与默认相同）
+ticks: c.Volatile[t.CInt32] = 0          # volatile：每次访存生成 volatile 访存
+ticks2: t.CInt32 | c.Volatile = 0        # | 链内裸写法，等价上一行
+ticks3: c.Static[c.Volatile | t.CUInt32] = 0  # 资格可叠加/混排
+```
+
+- 仅**模块级**变量可用 linkage 资格（`c.Static`/`c.Extern`）；函数内
+  alloca 无 linkage 概念，用了报错。`c.Volatile` 两级皆可
+- `c.Static` 全局与 `@c.Static` 函数同规则：`_collect` 不收录，
+  `from m import priv` 报 "no exported name"，`m.priv` 报 "no name"
+- **`c.Volatile`**：对该变量的每次直接读写生成 `load volatile` /
+  `store volatile`（llvmlite 不支持该标志，由生成器在 IR 文本层补）。
+  - import 来的 volatile 全局在使用方同样产生 volatile 访存
+  - 资格可写成 `c.Volatile[T]`、`T | c.Volatile`、或与其它资格
+    嵌套组合；裸 `c.Volatile`（无类型）报错
+  - **v1 限制——以下访问形式不携带 volatile**（生成普通访存）：
+    - `p: t.CPtr = c.getadr(v); *p` / `c.getval(p)`：指针值不带
+      类型限定，解引用时 volatile 信息已丢
+    - `c.byref(v)` 传给函数后，对方解引用同样不 volatile
+    - `v` 是数组元素/结构体成员时的 `v[i]`、`s.field`（待实现）
+    - volatile 指针指向的**目标**：`p: c.Volatile[t.CPtr]` 只让
+      `p` 本身的读写 volatile，`*p` 的目标访存不受影响
+      （C 里 `T * volatile p` 与 `volatile T *p` 是两个维度，
+      p2l v1 只支持前者——"变量本身"volatile）
+- 函数的 linkage 仍走装饰器 `@c.Static`/`@c.Extern`（参数/返回
+  注解不支持 `c.Static[T]` 包装）
+
 ### `*p` 解引用（Starred 复用）
 
 `ast.Starred`（Python 里是解包语法）挪作 C 风格解引用——p2l 没有

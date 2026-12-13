@@ -10,7 +10,8 @@ if TYPE_CHECKING:
 
 
 def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
-    ty, sign = ctype.ir_type_sign(node.annotation)
+    ann, quals = ctype.split_quals(node.annotation)
+    ty, sign = ctype.ir_type_sign(ann)
     if isinstance(ty, ir.VoidType):
         raise ValueError('line %d: void variable' % node.lineno)
     if not isinstance(node.target, ast.Name):
@@ -42,8 +43,12 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             break
 
     if not gen.in_func:
+        if quals - {'Static', 'Extern', 'Volatile'}:
+            raise ValueError('line %d: unsupported type qualifier'
+                             % node.lineno)
         # 模块级 -> LLVM global（初始化必须是常量）；
-        # 指针全局默认 null
+        # 指针全局默认 null。c.Static[T] -> internal linkage
+        # （不导出，其它模块不可 import/限定访问）。
         init = (ir.Constant(ty, None) if isinstance(ty, ir.PointerType)
                 else ir.Constant(ty, 0))
         if node.value is not None:
@@ -60,12 +65,22 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             else:
                 init = gen.coerce(v, ty)
         g = ir.GlobalVariable(gen.module, ty, name)
+        if 'Static' in quals:
+            g.linkage = 'internal'
+        if 'Volatile' in quals:
+            gen.volatiles.add(g.name)
         g.initializer = init
         scope[name] = g
         gen.signs[-1][name] = sign
         gen.vtypes[-1][name] = ty
         gen.mark(g, sign)
         return gen
+
+    # alloca 无 linkage 概念：c.Static/c.Extern 只允许模块级；
+    # c.Volatile 两级皆可（访存指令加 volatile 标志）
+    if quals & {'Static', 'Extern'}:
+        raise ValueError('line %d: c.Static/c.Extern only at module level'
+                         % node.lineno)
 
     # alloca 提升到函数入口块首条指令之前：循环体内的声明每次迭代
     # 只占一份栈空间（alloca-in-loop 在 -O0 下会持续消耗栈直至溢出）。
@@ -76,6 +91,8 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     else:
         gen.builder.position_at_end(entry)
     alloca = gen.builder.alloca(ty, name=name)
+    if 'Volatile' in quals:
+        gen.volatiles.add(alloca.name)
     gen.builder.position_at_end(cur)
     scope[name] = alloca
     gen.signs[-1][name] = sign

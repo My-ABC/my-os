@@ -144,10 +144,9 @@ declare i32 @"outb"(...)
 3. **实参类型**：`io.outb(0x21, mask1)` 里 `mask1` 是 `i8`，vararg
    位传的是 i8——C 原型会提升成 int。i386 vararg 栈槽都是 32 位，
    llc 会正确扩展，行为一致；严格说 IR 类型与 C ABI 提升规则有出入。
-4. **volatile 缺失**：本文件没用 volatile 所以无影响；但内核里
-   `inb`/`outb` 本体在 `io.c`（asm），pic.c 只是调用方——这正是
-   选它的原因之一。真正需要 volatile 的文件（pit.c 的 `ticks`、
-   MMIO 寄存器）目前**不能**改写。
+4. **volatile**：本文件没用 volatile 所以无影响；`c.Volatile[T]`
+   后来已实现（直接访存加 volatile 标志），pit.c 的 `ticks` 这类
+   需求现在可以表达——但经指针间接访问不携带 volatile。
 5. **链接管线**：已实测 `llc-14` 的 `.o` 可直接进内核链接（见下），
    不需要 freestanding 特殊处理。**Makefile 已接入**：`src/**/*.py`
    自动 `p2l --root src → .ll → llc-14 → .o`，与同名 `.c` 共存时

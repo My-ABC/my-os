@@ -136,6 +136,9 @@ def _collect(path: str, gen: 'GeneratorLLVM',
                 out[stmt.name] = ('func', stmt)
         elif isinstance(stmt, ast.AnnAssign) \
                 and isinstance(stmt.target, ast.Name):
+            _, q = ctype.split_quals(stmt.annotation)
+            if 'Static' in q:
+                continue   # internal linkage：与 @c.Static 函数同规则不导出
             kind = 'define' if _is_define(stmt) else 'global'
             out[stmt.target.id] = (kind, stmt)
         elif isinstance(stmt, ast.Import):
@@ -296,7 +299,8 @@ def _bind_qual_func(q: str, name: str, node: ast.FunctionDef,
 
 def _bind_qual_global(q: str, name: str, node: ast.AnnAssign,
                       gen: 'GeneratorLLVM') -> None:
-    ty, sign = ctype.ir_type_sign(node.annotation)
+    ann, quals = ctype.split_quals(node.annotation)
+    ty, sign = ctype.ir_type_sign(ann)
     if isinstance(ty, ir.VoidType):
         return
     existing = gen.module.globals.get(name)
@@ -308,6 +312,8 @@ def _bind_qual_global(q: str, name: str, node: ast.AnnAssign,
         ir.GlobalVariable(gen.module, ty, name)
     if existing is None:
         g.linkage = 'external'
+    if 'Volatile' in quals:
+        gen.volatiles.add(g.name)
     gen.qual_globals[q] = g
     gen.qual_signs[q] = sign
 
@@ -347,7 +353,8 @@ def _bind_func(name: str, local: str, node: ast.FunctionDef,
 
 def _bind_global(name: str, local: str, node: ast.AnnAssign,
                  gen: 'GeneratorLLVM', mod: str) -> None:
-    ty, sign = ctype.ir_type_sign(node.annotation)
+    ann, quals = ctype.split_quals(node.annotation)
+    ty, sign = ctype.ir_type_sign(ann)
     if isinstance(ty, ir.VoidType):
         raise ValueError(
             f"cannot import '{name}' from '{mod}': void type")
@@ -371,6 +378,8 @@ def _bind_global(name: str, local: str, node: ast.AnnAssign,
     else:
         g = ir.GlobalVariable(gen.module, ty, name)
         g.linkage = 'external'
+    if 'Volatile' in quals:
+        gen.volatiles.add(g.name)
     scope[local] = g
     gen.signs[-1][local] = sign
     gen.vtypes[-1][local] = ty

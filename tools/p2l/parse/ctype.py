@@ -1,6 +1,67 @@
 import ast
 from llvmlite import ir
 
+# c.Static[T] / c.Extern[T] / c.Volatile[T] 注解包装：
+# 剥掉外层资格注解，返回 (内层类型表达式, 资格集合)。
+# 资格也可以不写下标、直接混进 | 链：t.CInt32 | c.Volatile、
+# c.Static[c.Volatile | t.CUInt32] 均可（等价 c.Volatile[t.CInt32]）。
+# 仅 declare/import 层使用；函数参数/返回注解不支持（由
+# ir_type_sign 报 unsupported type expr）。
+_QUALS = {'Static', 'Extern', 'Volatile'}
+
+
+def _is_qual_attr(n: ast.expr) -> bool:
+    # 裸 c.Q（无下标）：t.CInt32 | c.Volatile 中的 c.Volatile
+    return (isinstance(n, ast.Attribute) and n.attr in _QUALS
+            and isinstance(n.value, ast.Name) and n.value.id == 'c')
+
+
+def _is_qual_sub(n: ast.expr) -> bool:
+    # c.Q[...] 包装：c.Volatile[t.CInt32]
+    return (isinstance(n, ast.Subscript) and _is_qual_attr(n.value))
+
+
+def _flat_or(n: ast.expr) -> list[ast.expr]:
+    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr):
+        return _flat_or(n.left) + _flat_or(n.right)
+    return [n]
+
+
+def _rebuild_or(parts: list[ast.expr]) -> ast.expr:
+    out = parts[0]
+    for p in parts[1:]:
+        out = ast.BinOp(left=out, op=ast.BitOr(), right=p)
+    return out
+
+
+def split_quals(ann: ast.expr | None) -> tuple[ast.expr | None, frozenset]:
+    quals: set[str] = set()
+    while True:
+        # 字符串前向引用："c.Static[t.CInt32]" 先还原再剥
+        if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
+            try:
+                ann = ast.parse(ann.value, mode='eval').body
+            except SyntaxError:
+                break
+            continue
+        if _is_qual_sub(ann):
+            quals.add(ann.value.attr)
+            ann = ann.slice
+            continue
+        parts = _flat_or(ann)
+        qparts = [p for p in parts if _is_qual_attr(p)]
+        if not qparts:
+            break
+        for p in qparts:
+            quals.add(p.attr)
+        tparts = [p for p in parts if not _is_qual_attr(p)]
+        if not tparts:
+            raise ValueError('type qualifier without a base type, '
+                             'e.g. c.Volatile[t.CInt32]')
+        ann = tparts[0] if len(tparts) == 1 else _rebuild_or(tparts)
+    return ann, frozenset(quals)
+
+
 # t.CXxx -> LLVM 类型（m32：long=32 位，long long=64 位）
 SCALARS = {
     'CInt8': ir.IntType(8),   'CInt16': ir.IntType(16),
