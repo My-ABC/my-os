@@ -480,6 +480,8 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     if cattr == 'byref':
         # 到达这里说明不在调用参数位置（参数位由 _arg_value 拦截）
         raise ValueError('c.byref only allowed as a function argument')
+    if cattr in ('left_add', 'right_add', 'left_sub', 'right_sub'):
+        return _incdec(node, gen, cattr)
     # 普通调用
     func = node.func
     if isinstance(func, ast.Name):
@@ -528,6 +530,38 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     res = gen.builder.call(fn, args, '')
     gen.mark(res, gen.func_sign.get(fname, False))
     return res
+
+
+def _incdec(node: ast.Call, gen: 'GeneratorLLVM', kind: str) -> ir.Value:
+    # ++/-- 内建：c.left_add(x)=++x、c.right_add(x)=x++、
+    # c.left_sub(x)=--x、c.right_sub(x)=x--。
+    # x 为任意 lvalue（Name / p[i] / *p）；指针按元素 GEP，
+    # 数值类型加减 delta；返回新值（left）或旧值（right）。
+    if node.keywords or len(node.args) != 1:
+        raise ValueError(f'c.{kind} takes exactly one argument')
+    arg = node.args[0]
+    ptr = gen.lvalue_ptr(arg)
+    elem = ptr.type.pointee
+    old = gen.builder.load(ptr)
+    delta = -1 if 'sub' in kind else 1
+    if isinstance(elem, ir.PointerType):
+        # 指针 ++/--：GEP 一个元素（按 pointee 大小缩放）
+        new = gen.builder.gep(old, [ir.Constant(I32, delta)])
+    elif isinstance(elem, (ir.IntType, ir.FloatType, ir.DoubleType)):
+        one = ir.Constant(old.type,
+                          float(delta)
+                          if isinstance(old.type,
+                                        (ir.FloatType, ir.DoubleType))
+                          else delta)
+        new = gen.builder.add(old, one)
+    else:
+        raise ValueError(f'c.{kind} of unsupported type {elem}')
+    gen.builder.store(new, ptr)
+    sign = (gen.name_sign(arg.id) if isinstance(arg, ast.Name)
+            else gen.sign_of(ptr))
+    gen.mark(old, sign)
+    gen.mark(new, sign)
+    return new if kind.startswith('left') else old
 
 
 def _arg_value(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:

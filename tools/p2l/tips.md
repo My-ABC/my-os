@@ -286,7 +286,7 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | `for i in range(...)` | ✓ 仅函数内；循环变量须先声明；`else` 不支持 |
 | `match x: case ...` | ✓ 仅函数内 = C `switch`（见下文） |
 | `break` / `continue` | ✓ 循环内和 switch 内（`break` 出最近的循环/switch；`continue` 只作用于循环） |
-| `x += 1` 等 AugAssign | ✓ `+= -= *= /= %= <<= >>= //= |= &= ^=`（`//=` 同 `/` 走 sdiv） |
+| `x += 1` 等 AugAssign | ✓ `+= -= *= /= %= <<= >>= //= |= &= ^=`（`//=` 同 `/` 走 sdiv）；**`i++`/`i--` 语法不存在**（Python SyntaxError），用 `i += 1` 或 `c.right_add(i)`/`c.left_add(i)`/`c.right_sub(i)`/`c.left_sub(i)`（见下） |
 | `a = b = 1` 多目标、元组解包 | ✗ |
 | `assert`、`try`、`del`、`global` | ✗ |
 
@@ -315,9 +315,17 @@ c.getadr(x)   # 取地址，任意表达式位置 -> &x（可赋给指针变量�
 c.getval(p)   # 解引用 -> *p
 c.cast[T](x)  # 显式转换 -> (T)x；T 用 t.CXxx | t.CPtr 链，
               # 结果符号取目标类型（(uint8_t)x 后比较走无符号）
+c.left_add(x)   # ++x：前缀自增，返回新值；x 为任意 lvalue
+c.right_add(x)  # x++：后缀自增，返回旧值
+c.left_sub(x)   # --x：前缀自减，返回新值
+c.right_sub(x)  # x--：后缀自减，返回旧值
 c.scope()     # with c.scope(): 透明块
 c.Define      # 注解型整型宏（仅模块级整型常量）
 ```
+
+`++`/`--` 的 lvalue 可以是变量、`p[i]`、`*p`（写作 `c.right_add(*p)`）；
+指针按元素 GEP（`char*` 前进 1 字节、`int*` 前进 4），数值/浮点加减。
+只要副作用不要返回值时直接 `i += 1` 更简洁。
 
 `byref` 与 `getadr` 的 IR 效果一致，都是取地址；区别只在语法位置
 限制——`byref` 专给调用实参用，`getadr` 到处能用。

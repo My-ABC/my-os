@@ -57,6 +57,22 @@ def getadr(x) -> Any:
     ...  # c.getadr(x) -> &x
 
 
+def left_add(x) -> Any:
+    ...  # c.left_add(x) -> ++x（前缀自增，返回新值）
+
+
+def right_add(x) -> Any:
+    ...  # c.right_add(x) -> x++（后缀自增，返回旧值）
+
+
+def left_sub(x) -> Any:
+    ...  # c.left_sub(x) -> --x（前缀自减，返回新值）
+
+
+def right_sub(x) -> Any:
+    ...  # c.right_sub(x) -> x--（后缀自减，返回旧值）
+
+
 class scope:
     # with c.scope(): ... -> { ... }
     def __enter__(self):

@@ -179,6 +179,20 @@ def main() -> t.CInt32:
     one: t.CCharPtr = "q"                  # 双引号 -> char*
     stdio.printf("charlit cl=%d s=%s\n", cl, one)   # 125 q
 
+    # ++/-- 内建：c.left_add=++x、c.right_add=x++、
+    # c.left_sub=--x、c.right_sub=x--（返回新/旧值）
+    ii: t.CInt32 = 5
+    ia: t.CInt32 = c.right_add(ii)         # ii++ -> ia=5, ii=6
+    ib: t.CInt32 = c.left_add(ii)          # ++ii -> ib=7, ii=7
+    idd: t.CInt32 = c.right_sub(ii)        # ii-- -> idd=7, ii=6
+    ie: t.CInt32 = c.left_sub(ii)          # --ii -> ie=5, ii=5
+    ip: t.CCharPtr = "wxyz"
+    c.right_add(ip)                        # ip++ -> 指向 'x'
+    c.left_add(ip)                         # ++ip -> 指向 'y'
+    stdio.printf("incdec ia=%d ib=%d idd=%d ie=%d ii=%d ip=%d\n",
+                 ia, ib, idd, ie, ii,
+                 c.cast[t.CInt32](*ip))        # 5 7 7 5 5 121('y')
+
     # 递归 fib：输入 1..10
     fib_n: t.CInt32
     while True:
