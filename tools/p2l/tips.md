@@ -289,7 +289,7 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | `1` `3.14` `"str"` `True` `False` | 常量；字符串 → private 全局 `[N x i8]`，用于 printf |
 | `x` `p[i]` `p[i][j]` | 变量 / 下标（切片、`p[i,j]` 不支持） |
 | `+x` `-x` `not x` `~x` | 一元（`~` 仅整数，按 `x ^ -1` lowering） |
-| `a+b a-b a*b a/b a%b a<<b a>>b a&b a\|b a^b` | 二元，int/float 分派 |
+| `a+b a-b a*b a/b a%b a<<b a>>b a&b a\|b a^b` | 二元，int/float 分派；**指针算术**：`p+n`/`n+p`/`p-n` 按 pointee 大小 GEP（`p+1` 前进一个元素，等价 `p[1]` 的地址），`p-q` 得元素个数差（ptrdiff，有符号）；`p+=n`/`p-=n` 同理；`p+n` 的 n 会 coerce 到 i32 |
 | `a<b a<=b a>b a>=b a==b a!=b` | 比较，支持链式 `1<x<10`；**指针 vs 整型常量 0** 按 `(T*)0` 转换（`p == NULL` 可用，NULL 见 `constant.pyi`）；指针 vs 变量仍报类型错误 |
 | `a is b` `a is not b` | 身份比较：指针按地址相等（`p is None`/`p is not None` 即 null 判断）；int/float 无对象身份，退化为 ==/!= |
 | `f(args)` `mod.f(args)` | 调用；外部函数自动 `declare i32 @f(...)` |

@@ -149,6 +149,15 @@ def main() -> t.CInt32:
     *dq = *dp                           # 指针间拷贝：y = x
     stdio.printf("deref dv=%d x=%d dq=%d\n", dv, c.getval(dp), *dq)
 
+    # 指针算术：p+n/n+p/p-n 按元素大小 GEP；p-q 得元素个数差
+    sp: t.CPtr | t.CInt8 = "ptr-arith"
+    pa: t.CInt32 = *(sp + 1)             # 't' = 116
+    pb: t.CInt32 = *(4 + sp)             # '-' = 45
+    pd: t.CInt32 = sp + 5 - sp           # ptrdiff 链式 = 5
+    sp += 5
+    pe: t.CInt32 = *sp                   # 'a' = 97
+    stdio.printf("parith pa=%d pb=%d pd=%d pe=%d\n", pa, pb, pd, pe)
+
     # 递归 fib：输入 1..10
     fib_n: t.CInt32
     while True:

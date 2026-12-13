@@ -181,6 +181,10 @@ def _binop_vals(name: str, l: ir.Value, r: ir.Value,
                 gen: 'GeneratorLLVM') -> ir.Value:
     # name 为 BINOPS 键；l/r 已是求值结果（AugAssign 复用此路径）
     assert gen.builder is not None
+    if name in ('Add', 'Sub'):
+        pv = _ptr_arith(name, l, r, gen)
+        if pv is not None:
+            return pv
     ty = _common_ty(l.type, r.type)
     l_un, r_un = gen.sign_of(l), gen.sign_of(r)
     l = gen.coerce(l, ty)
@@ -207,6 +211,68 @@ def _binop_vals(name: str, l: ir.Value, r: ir.Value,
     if m is None:
         raise ValueError(f'unsupported float binop: {name}')
     return getattr(gen.builder, m)(l, r)
+
+
+def _ptr_arith(name: str, l: ir.Value, r: ir.Value,
+               gen: 'GeneratorLLVM') -> ir.Value | None:
+    # C 指针算术：p+n / n+p / p-n 按元素大小 GEP（与 p[i] 同路径）；
+    # p-q 得元素个数差（ptrdiff）。非指针组合返回 None 走常规路径。
+    lp = isinstance(l.type, ir.PointerType)
+    rp = isinstance(r.type, ir.PointerType)
+    li = isinstance(l.type, ir.IntType)
+    ri = isinstance(r.type, ir.IntType)
+    if name == 'Add':
+        if lp and ri:
+            return _ptr_add(l, r, gen)
+        if rp and li:
+            return _ptr_add(r, l, gen)
+    elif name == 'Sub':
+        if lp and ri:
+            return _ptr_add(l, r, gen, neg=True)
+        if lp and rp:
+            return _ptr_diff(l, r, gen)
+    return None
+
+
+def _ptr_add(p: ir.Value, n: ir.Value,
+             gen: 'GeneratorLLVM', neg: bool = False) -> ir.Value:
+    # p + n / p - n：GEP 按 pointee 大小缩放（等价 p[n] / p[-n]）
+    assert gen.builder is not None
+    idx = gen.coerce(n, I32)
+    if neg:
+        idx = gen.builder.sub(ir.Constant(I32, 0), idx)
+    res = gen.builder.gep(p, [idx])
+    gen.mark(res, gen.sign_of(p))
+    return res
+
+
+def _ptr_diff(l: ir.Value, r: ir.Value,
+              gen: 'GeneratorLLVM') -> ir.Value:
+    # p - q：字节差 / 元素大小 = 元素个数（C ptrdiff 语义）
+    assert gen.builder is not None
+    d = gen.builder.sub(
+        gen.builder.ptrtoint(l, I32),
+        gen.builder.ptrtoint(r, I32))
+    size = _type_size(l.type.pointee)
+    if size != 1:
+        d = gen.builder.sdiv(d, ir.Constant(I32, size))
+    gen.mark(d, False)   # ptrdiff 有符号
+    return d
+
+
+def _type_size(ty: ir.Type) -> int:
+    # 类型字节数（i386 数据布局）；struct/union 后续在此扩展
+    if isinstance(ty, ir.IntType):
+        return ty.width // 8
+    if isinstance(ty, ir.PointerType):
+        return 4
+    if isinstance(ty, ir.DoubleType):
+        return 8
+    if isinstance(ty, ir.FloatType):
+        return 4
+    if isinstance(ty, ir.ArrayType):
+        return ty.count * _type_size(ty.element)
+    raise ValueError(f'no size for type: {ty}')
 
 
 def _common_ty(lt: ir.Type, rt: ir.Type) -> ir.Type:
