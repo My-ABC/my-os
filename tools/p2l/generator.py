@@ -22,6 +22,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.imports: set[str] = set()
         self.src_dir: str = '.'                     # from-import 模块解析根（本文件目录）
         self.root_dir: str = ''                     # 项目根（绝对导入兜底，build.py 设置）
+        self.stub_dirs: list[str] = []              # .pyi 存根搜索目录（对标 include/，--include）
         self.cur_file: str = ''                     # 当前编译文件（star-import 排除自身）
         self.deps: set[str] = set()                 # 解析到的本地模块文件（构建依赖图用）
         self.macros: dict[str, int] = {}             # c.Define 整型常量

@@ -11,7 +11,7 @@ device-registration bus layer yet.
 | ATA PIO | `ata.c` | Primary master, LBA28, 512-byte sectors; see [09-filesystem.md](09-filesystem.md) |
 | Keyboard | `keyboard.c` | PS/2 scancodes → ASCII, IRQ1, configurable scancode set via `SCANCODE_SET`; arrow keys emit `KEYBOARD_KEY_*` control bytes (0x01–0x04) |
 | PIC | `pic.py` (p2l) | 8259 master/slave remap and per-line mask helpers |
-| PIT | `pit.c` | 8253 channel 0, `PIT_FREQUENCY` = 100 Hz, tick counter |
+| PIT | `pit.py` | 8253 channel 0, `PIT_FREQUENCY` = 100 Hz, tick counter |
 | RTC | `rtc.c` | MC146818 CMOS time, BCD decode, 12/24-hour handling (PM bit extracted before BCD decode; decoded hours >12 are treated as 24-hour values because some RTCs report unreliable mode bits), Beijing-time conversion assuming the RTC holds UTC, Unix timestamp |
 | Serial | `serial.c` | COM1 polled TX/RX for kernel diagnostics (`serial_printf` family, plus `serial_flush()` to drain the UART before power-cutting writes); COM3 (`serial3_putchar`/`serial3_print`) mirrors Ring 3 `IO_WRITE` output |
 | VGA | `vga.c` | 80x25 text mode, per-vt cursor/color state via `vt_render_index()` |

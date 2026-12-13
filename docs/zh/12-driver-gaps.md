@@ -14,7 +14,7 @@
 | ATA PIO（`ata.c`） | 主通道一号盘，LBA28，轮询 PIO 单次读写 ≤255 扇区 | 无 LBA48、无 DMA/UDMA、无写缓存刷新、无 IRQ14、单通道（无从盘/副通道）、无 ATAPI、错误细节不向上传递 |
 | 键盘（`keyboard.c`） | IRQ1，扫描码集 1–2，每 vt 256 字节环形缓冲（`VT_COUNT` 槽），ASCII + Shift/Caps/Num，F1/F2 被消费用于 vt 切换，Ctrl+C → SIGINT | F1/F2 之外的方向键/功能键/扩展键未映射，无转义序列，无 UTF-8，Alt/Ctrl 大多未使用，缓冲溢出静默丢键 |
 | PIC（`pic.py`，p2l） | 8259A 主/从重映射到 IRQ32+，按线屏蔽，EOI | 无伪中断处理，无优先级/IRR 检查，无中断共享模型 |
-| PIT（`pit.c`） | 8253 通道 0，`PIT_FREQUENCY`（100 Hz），tick 计数，驱动调度器和 VBE 光标闪烁 | 仅通道 0，无回读/延迟测量，时间源精度粗 |
+| PIT（`pit.py`） | 8253 通道 0，`PIT_FREQUENCY`（100 Hz），tick 计数，驱动调度器和 VBE 光标闪烁 | 仅通道 0，无回读/延迟测量，时间源精度粗 |
 | RTC（`rtc.c`） | MC146818 CMOS 时间，BCD/12–24 小时制解码，世纪推断，北京时间与 Unix 时间戳辅助 | 无 IRQ8 闹钟/更新结束中断，世纪按范围猜测，无 HPET 兜底 |
 | 串口（`serial.c`） | COM1 + COM3 38400 8N1，两口均为有上限的轮询发送（约 100 万次 LSR 轮询后丢弃，COM3 超时打一次性警告），COM1 有非阻塞接收 `serial_getchar` | `serial_getchar` 未被 Shell 使用（键盘是唯一控制台输入），无 IRQ4，COM3 仅作发送镜像，无流控 |
 | VGA（`vga.c`） | 80×25 文本模式，16 色，硬件光标，基于 200 行视频内存环形缓冲的 CRTC 起始地址硬件滚屏 | 仅文本模式；有帧缓冲时被 VBE 取代 |

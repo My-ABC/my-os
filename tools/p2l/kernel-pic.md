@@ -183,4 +183,4 @@ struct/union、数组、多维数组、sizeof、typedef/enum、char* 字符串�
 指针运算（`p+1`/`p++`）、函数指针、C 风格 for、switch、goto、
 do-while、`++/--`、显式 cast、volatile、asm/intrinsic、
 `#define` 函数式宏、`#if/#ifdef` 条件编译、全局聚合初始化器。
-这些是后续试点（pit.c、tsc.c、string.c）的准入门槛。
+pit.c 已迁移（src/drivers/pit.py）；剩余试点门槛：tsc.c（asm）、string.c（char* 指针算术）。

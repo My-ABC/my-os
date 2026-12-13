@@ -26,7 +26,7 @@ collide with CPU exceptions. `pic_set_mask`/`pic_clear_mask` control
 per-line masking; during `kmain` only IRQ0 (PIT) and IRQ1 (keyboard)
 end up unmasked — everything else stays masked.
 
-## PIT (`src/drivers/pit.c`)
+## PIT (`src/drivers/pit.py`)
 
 8253 PIT channel 0 at `PIT_FREQUENCY` = 100 Hz. IRQ0 increments the tick
 counter (`pit_ticks()`) used by `tick`, scheduling, and tests.

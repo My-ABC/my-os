@@ -78,16 +78,23 @@ def _find_module(mod: str, gen: 'GeneratorLLVM',
     # -> root_dir（项目根，build.py 设置；独立编译时 = src_dir）。
     # 支持包布局下 a/lib.py 里 `import c` 找 a/c.py、`import a.c` 找根下 a/c.py。
     rel = mod.replace('.', '/')
-    roots = [d for d in (base, gen.src_dir, gen.root_dir) if d]
-    for d in dict.fromkeys(roots):   # 去重保序
+    # 普通根（base/src_dir/root_dir）匹配 .py + .pyi；stub_dirs
+    # （--include，对标 C 的 include/）只匹配 .pyi——实现永远优先，
+    # 存根目录垫底，保证任何 .py 都能压过 .pyi。
+    roots = [(d, False) for d in (base, gen.src_dir, gen.root_dir) if d]
+    roots += [(d, True) for d in gen.stub_dirs]
+    for d, stub_only in dict.fromkeys(roots):   # 去重保序
         # .py 优先于 .pyi（实现文件的导出最全）；.pyi 是存根/头文件
         # 等价物，只提供声明、不产生 IR，因此不进 gen.deps
         # （build.py 只编译 deps 里的 .py）。
         # 包优先：a/b/__init__.py(i) 先于 a/b.py(i)（同 CPython）
-        for cand in (os.path.join(d, rel, '__init__.py'),
-                     os.path.join(d, rel + '.py'),
-                     os.path.join(d, rel, '__init__.pyi'),
-                     os.path.join(d, rel + '.pyi')):
+        cands = (os.path.join(d, rel, '__init__.pyi'),
+                 os.path.join(d, rel + '.pyi')) if stub_only else (
+                 os.path.join(d, rel, '__init__.py'),
+                 os.path.join(d, rel + '.py'),
+                 os.path.join(d, rel, '__init__.pyi'),
+                 os.path.join(d, rel + '.pyi'))
+        for cand in cands:
             if os.path.isfile(cand):
                 if cand.endswith('.py'):
                     gen.deps.add(os.path.realpath(cand))
@@ -293,7 +300,7 @@ def _bind_qual_func(q: str, name: str, node: ast.FunctionDef,
                     gen: 'GeneratorLLVM') -> None:
     # q = 'm.f'（限定名），name = LLVM 符号名
     try:
-        ret_ir, _, ret_sign, param_tys, param_infos = \
+        ret_ir, _, _, ret_sign, param_tys, param_infos = \
             functiondef._signature(node)
     except Exception:
         return   # 签名非法的函数由定义方编译时报错
@@ -346,7 +353,7 @@ def _bind_func(name: str, local: str, node: ast.FunctionDef,
               f"definition of '{local}'")
         return
     try:
-        ret_ir, _, ret_sign, param_tys, param_infos = \
+        ret_ir, _, _, ret_sign, param_tys, param_infos = \
             functiondef._signature(node)
     except Exception as e:
         raise ValueError(

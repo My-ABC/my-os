@@ -36,11 +36,13 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertIn("io.outb(PIC1_COMMAND, PIC_EOI)", text)
 
     def test_pit_programs_channel_zero_and_exposes_monotonic_tick_updates(self):
-        text = source("src/drivers/pit.c")
-        body = function_body(text, "pit_init")
-        self.assertIn("PIT_COMMAND, 0x36", body)
-        self.assertIn("PIT_CHANNEL0", body)
-        self.assertIn("ticks++", function_body(text, "pit_tick"))
+        # pit 驱动已由 p2l 重写（src/drivers/pit.py）；C 原文存档于
+        # oldc/drivers/pit.c
+        text = source("src/drivers/pit.py")
+        self.assertIn("io.outb(PIT_COMMAND, 0x36)", text)
+        self.assertIn("PIT_CHANNEL0", text)
+        self.assertIn("ticks += 1", text)
+        self.assertIn("c.Volatile", text)
 
     def test_panic_reports_to_serial_and_screen_before_reboot(self):
         body = function_body(source("src/os/panic.c"), "panic_blue_screen")

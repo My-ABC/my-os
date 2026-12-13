@@ -22,7 +22,7 @@ NASM 汇编为异常、IRQ 和 `int 0x80` 系统调用门提供统一桩。每�
 `pic_set_mask`/`pic_clear_mask` 控制各线屏蔽；`kmain` 结束时只有
 IRQ0（PIT）和 IRQ1（键盘）处于解除屏蔽状态，其余全部保持屏蔽。
 
-## PIT（`src/drivers/pit.c`）
+## PIT（`src/drivers/pit.py`）
 
 8253 PIT 通道 0，频率 `PIT_FREQUENCY` = 100 Hz。IRQ0 递增 tick 计数
 （`pit_ticks()`），供 `tick` 命令、调度和测试使用。

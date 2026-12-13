@@ -82,15 +82,16 @@ from helpers import add as plus    # as 别名
 该模块的全部导出——相当于 C 的头文件：
 
 ```python
-# drivers/pit.pyi —— 声明 drivers/pit.c（C 实现）的接口
-import t
-import c
+# constant.pyi —— 对标 include/constant.h（无 .py 实现，纯声明）
+import t, c
 
 PIT_FREQUENCY: c.Define = 100          # 宏常量
-def pit_init(hz: t.CUInt32) -> t.CVoid: ...
-def pit_ticks() -> t.CUInt32: ...
 status_reg: c.Volatile[t.CUInt32]      # extern volatile 全局（无初值）
 ```
+
+注意：`.py` 与 `.pyi` 共存时 `.py` **整体**优先——`.pyi` 里声明而
+`.py` 里没有的名字不会并入导出（如旧 pit.pyi 的 `PIT_FREQUENCY`）。
+公开接口常量应直接写在 `.py` 里（pit.py 已内置 `PIT_FREQUENCY`）。
 
 - `.pyi` **不产生 LLVM IR**、不进构建依赖（`build.py`/内核 Makefile
   只编译 `.py`）；`def`/`x: T`/`c.Define`/`import` 语法与 `.py` 完全

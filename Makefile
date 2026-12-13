@@ -219,12 +219,13 @@ endif
 
 # 编译 p2l 内核源：src/**/*.py -> .ll -> .o（--root src 使
 # `import drivers.pic` / `from drivers.pic import f` 这类绝对导入可用；
-# 同目录兄弟模块仍走 src_dir 解析）。
+# --include include 对标 C 头文件目录，include/**/*.pyi 是接口存根）。
+# 同目录兄弟模块仍走 src_dir 解析。
 # 必须排在 .c 规则之前：同名 .py/.c 并存时 make 按定义顺序取首个
 # 前提存在的模式规则，否则会误用 .c 编译。
 $(BUILD_DIR)/%.o: src/%.py
 	mkdir -p $(dir $@)
-	$(P2L) --root src $(P2L_DEBUG) $< -o $(BUILD_DIR)/$*.ll
+	$(P2L) --root src --include include $(P2L_DEBUG) $< -o $(BUILD_DIR)/$*.ll
 ifeq ($(P2L_DEBUG),-g)
 	$(LLC) -filetype=asm $(P2L_LLC_DEBUG) -o $(BUILD_DIR)/$*.s $(BUILD_DIR)/$*.ll
 	python3 tools/p2l/asmfix.py $(BUILD_DIR)/$*.s $(BUILD_DIR)/$*.fix.s
