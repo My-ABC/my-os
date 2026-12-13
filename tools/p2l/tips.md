@@ -76,6 +76,35 @@ from helpers import add as plus    # as 别名
   `a/b/__init__.py`），绑定为限定模块名（`b.f()` 可用，裸名不泄漏）。
   `import a.sub as s`、`from a.sub import f` 直接解析 `a/sub.py`
 
+### 存根文件（.pyi，对标 .h）
+
+`M.pyi` 与 `M.py` 同目录共存时**`.py` 优先**；只有 `.pyi` 时它就是
+该模块的全部导出——相当于 C 的头文件：
+
+```python
+# drivers/pit.pyi —— 声明 drivers/pit.c（C 实现）的接口
+import t
+import c
+
+PIT_FREQUENCY: c.Define = 100          # 宏常量
+def pit_init(hz: t.CUInt32) -> t.CVoid: ...
+def pit_ticks() -> t.CUInt32: ...
+status_reg: c.Volatile[t.CUInt32]      # extern volatile 全局（无初值）
+```
+
+- `.pyi` **不产生 LLVM IR**、不进构建依赖（`build.py`/内核 Makefile
+  只编译 `.py`）；`def`/`x: T`/`c.Define`/`import` 语法与 `.py` 完全
+  一致，`_collect` 直接复用
+- 消费方照常 `from drivers.pit import pit_ticks`（typed declare，
+  链接期由 `pit.o` 解析）或 `import drivers.pit` + `pit.pit_ticks()`
+- 函数签名即 C 原型：`uint32_t f(void)` -> `def f() -> t.CUInt32`，
+  `void` -> `-> t.CVoid`，`char *` 等指针用 `t.CPtr` 系（char* 字符串
+  类型尚未实现，见待实现清单）
+- `@overload` 定义不导出（类型层多签名，p2l 取最后一个同名 def）
+- 限制：vararg C 函数（printf 类）无法用 typed declare 表达，仍走
+  `import stdio` 外部模块路径；`if/try` 等语句级内容不收集（存根只
+  写顶层声明）
+
 ### 构建
 
 ```bash
@@ -171,7 +200,8 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | `x` `p[i]` `p[i][j]` | 变量 / 下标（切片、`p[i,j]` 不支持） |
 | `+x` `-x` `not x` `~x` | 一元（`~` 仅整数，按 `x ^ -1` lowering） |
 | `a+b a-b a*b a/b a%b a<<b a>>b a&b a\|b a^b` | 二元，int/float 分派 |
-| `a<b a<=b a>b a>=b a==b a!=b` | 比较，支持链式 `1<x<10`；`is`/`is not` 按 ==/!= |
+| `a<b a<=b a>b a>=b a==b a!=b` | 比较，支持链式 `1<x<10`；**指针 vs 整型常量 0** 按 `(T*)0` 转换（`p == NULL` 可用，NULL 见 `constant.pyi`）；指针 vs 变量仍报类型错误 |
+| `a is b` `a is not b` | 身份比较：指针按地址相等（`p is None`/`p is not None` 即 null 判断）；int/float 无对象身份，退化为 ==/!= |
 | `f(args)` `mod.f(args)` | 调用；外部函数自动 `declare i32 @f(...)` |
 | `and` `or` | ✓ 短路（and→b if a else False；or→True if a else b），链式左结合 |
 | `a if c else b` | ✓ 三元；**分支求值**（两臂只执行一边），phi 汇合；两臂类型按 `_common_ty` 统一，可嵌套 |
@@ -184,12 +214,19 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 c.byref(x)    # 取地址，仅限函数调用实参位置 -> &x（给 scanf 这类传指针）
 c.getadr(x)   # 取地址，任意表达式位置 -> &x（可赋给指针变量、参与运算）
 c.getval(p)   # 解引用 -> *p
+c.cast[T](x)  # 显式转换 -> (T)x；T 用 t.CXxx | t.CPtr 链，
+              # 结果符号取目标类型（(uint8_t)x 后比较走无符号）
 c.scope()     # with c.scope(): 透明块
 c.Define      # 注解型整型宏（仅模块级整型常量）
 ```
 
 `byref` 与 `getadr` 的 IR 效果一致，都是取地址；区别只在语法位置
 限制——`byref` 专给调用实参用，`getadr` 到处能用。
+
+`c.cast` 覆盖 C 转换语义：int↔int 按目标宽度截断/按**源**符号扩展
+（`(uint64_t)(-1)` = 0xFFFF...FFFF）、int↔float（sitofp/fptosi）、
+`ptrtoint`/`inttoptr`/指针互转 bitcast。`c.cast[t.CVoid](expr)` 即
+`(void)expr`——只保留副作用。裸写 `c.cast(x)` 报错（必须带类型）。
 
 ### 类型注解版资格（linkage / volatile）
 
@@ -260,7 +297,7 @@ here"），p2l 源文件因此不保证是合法 Python 子集，编辑器会标
 ```python
 if x > 3:          # Compare -> i1
     ...
-elif y:            # int -> icmp != 0
+elif y:            # int -> icmp != 0（指针 -> p != null）
     ...
 else:
     ...

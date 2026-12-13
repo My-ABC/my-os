@@ -39,6 +39,12 @@ class Volatile:
     def __class_getitem__(cls, item: Any) -> Any: ...
 
 
+class cast:
+    # c.cast[T](x) -> (T)x 显式转换；T 用 t.CXxx | t.CPtr 链
+    @classmethod
+    def __class_getitem__(cls, item: Any) -> Any: ...
+
+
 def byref(x) -> Any:
     ...  # c.byref(x) -> &x（仅允许函数调用参数）
 

@@ -80,15 +80,18 @@ def _find_module(mod: str, gen: 'GeneratorLLVM',
     rel = mod.replace('.', '/')
     roots = [d for d in (base, gen.src_dir, gen.root_dir) if d]
     for d in dict.fromkeys(roots):   # 去重保序
-        # 包优先：a/b/__init__.py 先于 a/b.py（同 CPython）
-        pkg = os.path.join(d, rel, '__init__.py')
-        if os.path.isfile(pkg):
-            gen.deps.add(os.path.realpath(pkg))
-            return pkg
-        path = os.path.join(d, rel + '.py')
-        if os.path.isfile(path):
-            gen.deps.add(os.path.realpath(path))
-            return path
+        # .py 优先于 .pyi（实现文件的导出最全）；.pyi 是存根/头文件
+        # 等价物，只提供声明、不产生 IR，因此不进 gen.deps
+        # （build.py 只编译 deps 里的 .py）。
+        # 包优先：a/b/__init__.py(i) 先于 a/b.py(i)（同 CPython）
+        for cand in (os.path.join(d, rel, '__init__.py'),
+                     os.path.join(d, rel + '.py'),
+                     os.path.join(d, rel, '__init__.pyi'),
+                     os.path.join(d, rel + '.pyi')):
+            if os.path.isfile(cand):
+                if cand.endswith('.py'):
+                    gen.deps.add(os.path.realpath(cand))
+                return cand
     return None
 
 
@@ -102,6 +105,15 @@ def _is_static(stmt: ast.FunctionDef) -> bool:
     for d in stmt.decorator_list:
         if (isinstance(d, ast.Attribute) and d.attr == 'Static'
                 and isinstance(d.value, ast.Name) and d.value.id == 'c'):
+            return True
+    return False
+
+
+def _is_overload(stmt: ast.FunctionDef) -> bool:
+    # .pyi 里的 @overload 只是类型层面的多签名声明，不导出
+    for d in stmt.decorator_list:
+        if (isinstance(d, ast.Name) and d.id == 'overload') or \
+                (isinstance(d, ast.Attribute) and d.attr == 'overload'):
             return True
     return False
 
@@ -132,7 +144,7 @@ def _collect(path: str, gen: 'GeneratorLLVM',
     out: dict[str, tuple[str, object]] = {}
     for stmt in tree.body:
         if isinstance(stmt, ast.FunctionDef):
-            if not _is_static(stmt):
+            if not _is_static(stmt) and not _is_overload(stmt):
                 out[stmt.name] = ('func', stmt)
         elif isinstance(stmt, ast.AnnAssign) \
                 and isinstance(stmt.target, ast.Name):
@@ -225,14 +237,22 @@ def _star_modules(base: str, gen: 'GeneratorLLVM') -> None:
     # （helpers.f() 形式；不绑裸名）。跳过自身与 _ 开头文件。
     cur = os.path.abspath(gen.cur_file) if gen.cur_file else ''
     for fn in sorted(os.listdir(base)):
-        if not fn.endswith('.py') or fn.startswith('_'):
+        # .pyi 存根同样算兄弟模块（头文件式导出），但不进 deps
+        if fn.endswith('.pyi'):
+            stem = fn[:-4]
+        elif fn.endswith('.py'):
+            stem = fn[:-3]
+        else:
+            continue
+        if stem.startswith('_'):
             continue
         path = os.path.join(base, fn)
         if cur and os.path.abspath(path) == cur:
             continue
-        bound = fn[:-3]
+        bound = stem
         gen.imports.add(bound)
-        gen.deps.add(os.path.realpath(path))
+        if fn.endswith('.py'):
+            gen.deps.add(os.path.realpath(path))
         _register_module(bound, path, gen)
 
 

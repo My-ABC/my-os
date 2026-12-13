@@ -2,6 +2,8 @@ import ast
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
+from parse import ctype
+
 if TYPE_CHECKING:
     from generator import GeneratorLLVM
 
@@ -233,6 +235,16 @@ def _compare(node: ast.Compare, gen: 'GeneratorLLVM') -> ir.Value:
             name = 'Eq' if name == 'Is' else 'NotEq'
         r = emit(comp, gen)
         r_sign = gen.sign_of(r)
+        # 指针 vs 整型常量 0：按 C 语义转 (T*)0（NULL 比较），
+        # 只对常量 0 放行；指针 vs 变量仍报类型错误
+        if isinstance(l_val.type, ir.PointerType) \
+                and isinstance(r.type, ir.IntType) \
+                and isinstance(r, ir.Constant) and r.constant == 0:
+            r = gen.builder.inttoptr(r, l_val.type)
+        elif isinstance(r.type, ir.PointerType) \
+                and isinstance(l_val.type, ir.IntType) \
+                and isinstance(l_val, ir.Constant) and l_val.constant == 0:
+            l_val = gen.builder.inttoptr(l_val, r.type)
         ty = _common_ty(l_val.type, r.type)
         un = gen.sign_of(l_val) or r_sign
         l = gen.coerce(l_val, ty)
@@ -241,6 +253,8 @@ def _compare(node: ast.Compare, gen: 'GeneratorLLVM') -> ir.Value:
         if isinstance(ty, ir.IntType):
             c = (b.icmp_unsigned if un
                  else b.icmp_signed)(ICMP[name], l, r)
+        elif isinstance(ty, ir.PointerType):
+            c = b.icmp_unsigned(ICMP[name], l, r)
         else:
             c = b.fcmp_ordered(FCMP[name], l, r)
         return c, r
@@ -286,6 +300,9 @@ def to_bool(v: ir.Value, gen: 'GeneratorLLVM') -> ir.Value:
         if v.type.width == 1:
             return v
         return gen.builder.icmp_signed('!=', v, ir.Constant(v.type, 0))
+    if isinstance(v.type, ir.PointerType):
+        return gen.builder.icmp_unsigned(
+            '!=', v, ir.Constant(v.type, None))   # p != null
     return gen.builder.fcmp_ordered('!=', v, ir.Constant(v.type, 0.0))
 
 
@@ -346,9 +363,32 @@ def _c_attr(func: ast.expr) -> str | None:
     return None
 
 
+def _cast(ann: ast.expr, node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
+    # c.cast[T](x) -> (T)x：按目标 C 类型 coerce（int 截断/符号扩展、
+    # ptrtoint/inttoptr/bitcast、int<->float），结果符号取目标类型
+    if node.keywords or len(node.args) != 1:
+        raise ValueError('c.cast takes exactly one argument')
+    ty, sign = ctype.ir_type_sign(ann)
+    v = emit(node.args[0], gen)
+    if isinstance(ty, ir.VoidType):
+        return v        # (void)expr：只保留副作用，值由调用方丢弃
+    r = gen.coerce(v, ty)
+    gen.mark(r, sign)
+    return r
+
+
 def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     assert gen.builder is not None
+    # c.cast[T](x) -> (T)x：func 是 Subscript，先于 _c_attr 分派
+    f = node.func
+    if isinstance(f, ast.Subscript) and isinstance(f.value, ast.Attribute) \
+            and f.value.attr == 'cast' \
+            and isinstance(f.value.value, ast.Name) \
+            and f.value.value.id == 'c':
+        return _cast(f.slice, node, gen)
     cattr = _c_attr(node.func)
+    if cattr == 'cast':
+        raise ValueError('c.cast requires a type subscript: c.cast[T](x)')
     if cattr == 'getadr':
         if len(node.args) != 1:
             raise ValueError('c.getadr takes exactly one argument')

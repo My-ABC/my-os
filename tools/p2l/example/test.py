@@ -126,6 +126,20 @@ def main() -> t.CInt32:
     vni: t.CInt32 = vn                  # void* -> int（ptrtoint）
     stdio.printf("null check = %d\n", vni)
 
+    # is / is not：指针身份比较（p is None 等价 p == null）
+    xp2: t.CVoid | t.CPtr = c.getadr(x)
+    xp3: t.CVoid | t.CPtr = c.cast[t.CVoid | t.CPtr](0)
+    n0: t.CInt32 = 0
+    if xp2 is None:
+        n0 += 1
+    if xp3 is None:
+        n0 += 2
+    if xp2 is not None:
+        n0 += 4
+    if xp2 is xp2:
+        n0 += 8
+    stdio.printf("is none checks = %d\n", n0)   # 14
+
     # *p 解引用（ast.Starred）：读 / 写 / 指针间拷贝 / 实参
     # （注意：*p 不是合法 Python，复合表达式用 c.getval(p)）
     dp: t.CInt32 | t.CPtr = c.getadr(x)
