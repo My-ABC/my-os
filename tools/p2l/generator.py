@@ -50,10 +50,17 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.loops: list[tuple[ir.Block, ir.Block]] = []  # (continue, break)
         self.for_targets: list[str] = []   # 外层 for 循环变量名（嵌套警告）
         self.volatiles: set[str] = set()   # LLVM 符号名：load/store 加 volatile
+        self.debug = False                 # -g：生成 DWARF 调试信息
+        self._dbg = None                   # dbg.DebugInfo（lazy）
+        self._dbg_line = 0                 # 当前语句行号（_stmt 更新）
 
     def get(self) -> str:
-        # llvmlite 对 void 返回发射裸 `ret`，LLVM 汇编语法要求 `ret void`
-        text = re.sub(r'(?m)^(\s*)ret\s*$', r'\1ret void', str(self.module))
+        if self.debug and self._dbg is not None:
+            self._dbg.finish()
+        # llvmlite 对 void 返回发射裸 `ret`（带 !dbg 时为 `ret, !dbg !N`），
+        # LLVM 汇编语法要求 `ret void`
+        text = re.sub(r'(?m)^(\s*)ret(?=\s*,|\s*$)',
+                      r'\1ret void', str(self.module))
         # llvmlite 的 LoadInstr/StoreInstr 不支持 volatile 标志，
         # 在文本层给指向 volatile 符号的访存补 `volatile` 关键字。
         # 仅匹配指针操作数为符号本体的直接访存；经指针/GEP 的访问
@@ -65,7 +72,15 @@ class GeneratorLLVM(ast.NodeVisitor):
                 r'\1 volatile', text)
         return text
 
+    def _dbg_loc(self):
+        # 当前语句行号 -> DILocation；模块级/无 debug 时返回 None
+        d = self._dbg
+        if d is None or d.scope_sp is None:
+            return None
+        return d.location(self._dbg_line)
+
     def _stmt(self, node: ast.stmt) -> None:
+        self._dbg_line = getattr(node, 'lineno', self._dbg_line)
         # Ellipsis 占位跳过，其余交给 visit 分发
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) \
                 and node.value.value is Ellipsis:

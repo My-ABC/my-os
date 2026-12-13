@@ -118,6 +118,29 @@ python3 tools/p2l/build.py main.py -o app.elf  # 多文件项目 -> ELF
 `libmyc.a`（`--lib`/`--no-libc`/`--workdir` 可调）。外部模块
 （stdio、t、c）不产生目标文件。
 
+**调试信息**：`main.py`/`build.py` 加 `-g` 生成 DWARF（v4）——
+每个编译单元一个 CU，函数/参数/局部变量/全局变量带 DIE，
+逐语句行号表。ELF 里 `gdb` 可直接 `break main`、`info locals`、
+`list` 对照源码。v1 限制：行号粒度到**语句**（块内表达式共享
+该语句行号）；无列号；`.pyi` 存根不产生调试信息；extern 声明
+无 DWARF（与 C 声明一致）。
+
+**内核调试**：`make build P2L_DEBUG=-g` 让 `src/**/*.py` 带
+DWARF 进 `myos.bin`，配 QEMU gdbstub 直接源码级调内核：
+
+```bash
+make build P2L_DEBUG=-g
+qemu-system-i386 -kernel myos.bin -nographic -serial stdio -s -S &
+gdb myos.bin -ex 'target remote :1234' \
+    -ex 'break pic.py:16' -ex 'continue' \
+    -ex 'info locals' -ex 'list'
+```
+
+已实测：`pic_remap` 断点命中、`mask1/mask2` 读出真实端口值、
+`list` 对照 `src/drivers/pic.py` 源码。注意 `break func` 停在
+函数首条 prologue 指令（无行号），`next` 会跳出函数——用
+`break file.py:行号` 或 `step`/`until` 代替。
+
 ### 声明与宏
 
 ```python

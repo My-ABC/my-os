@@ -12,6 +12,7 @@ import sys
 import os
 import ast
 import argparse
+import shutil
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -21,10 +22,11 @@ REPO_ROOT = os.path.abspath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 DEFAULT_LIB = os.path.join(REPO_ROOT, 'build', 'libmyc.a')
 LLC = 'llc-14'
-LD = 'i686-elf-ld'
+LD = shutil.which('i686-elf-ld') or 'ld'
 
 
-def transpile(path: str, root_dir: str) -> tuple[str, set[str]]:
+def transpile(path: str, root_dir: str,
+              debug: bool = False) -> tuple[str, set[str]]:
     # 单文件 .py -> LLVM IR 源码；返回 (ll, 依赖文件集合)
     with open(path) as f:
         tree = ast.parse(f.read(), filename=path)
@@ -32,6 +34,7 @@ def transpile(path: str, root_dir: str) -> tuple[str, set[str]]:
     gen.src_dir = os.path.dirname(os.path.abspath(path))
     gen.root_dir = root_dir
     gen.cur_file = os.path.abspath(path)
+    gen.debug = debug
     gen.visit(tree)
     return gen.get(), gen.deps
 
@@ -56,6 +59,8 @@ def main() -> None:
     ap.add_argument('--workdir', default=None,
                     help='intermediate .ll/.o directory '
                          '(default: <outdir>/p2l-build)')
+    ap.add_argument('-g', '--debug', action='store_true',
+                    help='emit DWARF debug info into objects')
     args = ap.parse_args()
 
     entry = os.path.abspath(args.entry)
@@ -77,7 +82,7 @@ def main() -> None:
             continue
         seen.add(real)
         try:
-            ll, deps = transpile(real, root_dir)
+            ll, deps = transpile(real, root_dir, args.debug)
         except Exception as e:
             raise SystemExit(f'{real}: {e}')
         sources.append((real, ll))

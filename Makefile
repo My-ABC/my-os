@@ -178,6 +178,8 @@ test-lean:
 # 用法: make p2l IN=tools/p2l/example/test.py [OUT=build/test.ll]
 # 不给 OUT 时输出到 stdout
 P2L ?= python3 tools/p2l/main.py
+# make build P2L_DEBUG=-g：p2l 源生成 DWARF（配合 qemu -s -S 用 gdb 调内核）
+P2L_DEBUG ?=
 LLC ?= llc-14
 p2l:
 	@test -n "$(IN)" || { echo "usage: make p2l IN=<input.py> [OUT=<output.ll>]"; exit 1; }
@@ -200,7 +202,7 @@ p2l-exe: $(LIBMYC_A)
 # 前提存在的模式规则，否则会误用 .c 编译。
 $(BUILD_DIR)/%.o: src/%.py
 	mkdir -p $(dir $@)
-	$(P2L) --root src $< -o $(BUILD_DIR)/$*.ll
+	$(P2L) --root src $(P2L_DEBUG) $< -o $(BUILD_DIR)/$*.ll
 	$(LLC) -filetype=obj -o $@ $(BUILD_DIR)/$*.ll
 
 # 编译 C 文件

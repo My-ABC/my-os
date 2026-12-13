@@ -18,6 +18,8 @@ def main():
     parser.add_argument('-o', '--output', help='Output file path')
     parser.add_argument('--root', help='Project root for absolute imports '
                         '(default: the input file\'s directory)')
+    parser.add_argument('-g', '--debug', action='store_true',
+                        help='emit DWARF debug info (for gdb)')
 
     args = parser.parse_args()
     python_file_path = args.python_file
@@ -31,6 +33,7 @@ def main():
         generator.src_dir = os.path.dirname(os.path.abspath(python_file_path))
         generator.root_dir = os.path.abspath(args.root) if args.root else ''
         generator.cur_file = os.path.abspath(python_file_path)
+        generator.debug = args.debug
         generator.visit(tree)
         generated_code = generator.get()
 

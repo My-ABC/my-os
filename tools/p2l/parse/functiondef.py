@@ -3,7 +3,7 @@ import sys
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
-from parse import ctype
+from parse import ctype, dbg
 
 if TYPE_CHECKING:
     from generator import GeneratorLLVM
@@ -103,7 +103,14 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         gen.func_params[node.name] = [p[0] for p in param_infos]
     fn.linkage = _linkage(node)
     entry = fn.append_basic_block('entry')
-    gen.builder = ir.IRBuilder(entry)
+    if gen.debug:
+        sp = gen._dbg.subprogram(
+            node, ret_ir, ret_sign,
+            [(t, s) for _, t, s in param_infos])
+        fn.set_metadata('dbg', sp)
+        gen.builder = dbg.wrap_builder(ir.IRBuilder(entry), gen)
+    else:
+        gen.builder = ir.IRBuilder(entry)
     gen.in_func = True
     gen.enter_scope()
     # 参数 -> entry alloca + store：与普通变量同构（可赋值、可 byref）。
@@ -117,6 +124,8 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
                 break
         alloca = gen.builder.alloca(ty, name=pname)
         gen.builder.store(gen.coerce(arg, ty), alloca)
+        if gen.debug:
+            gen._dbg.declare_var(alloca, pname, ty, sign, node.lineno)
         gen.vars[-1][pname] = alloca
         gen.signs[-1][pname] = sign
         gen.vtypes[-1][pname] = ty
@@ -129,4 +138,6 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     # entry 在分支后必然已终止，检查它会漏发 ret 产生非法 IR。
     if not gen.builder.block.is_terminated:
         gen.builder.ret(None if gen.ret_void else ir.Constant(gen.ret_ty, 0))
+    if gen.debug:
+        gen._dbg.leave_subprogram()
     return gen
