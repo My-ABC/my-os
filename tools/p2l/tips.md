@@ -169,7 +169,7 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 |---|---|
 | `1` `3.14` `"str"` `True` `False` | 常量；字符串 → private 全局 `[N x i8]`，用于 printf |
 | `x` `p[i]` `p[i][j]` | 变量 / 下标（切片、`p[i,j]` 不支持） |
-| `+x` `-x` `not x` | 一元（`~x` Invert 不支持） |
+| `+x` `-x` `not x` `~x` | 一元（`~` 仅整数，按 `x ^ -1` lowering） |
 | `a+b a-b a*b a/b a%b a<<b a>>b a&b a\|b a^b` | 二元，int/float 分派 |
 | `a<b a<=b a>b a>=b a==b a!=b` | 比较，支持链式 `1<x<10`；`is`/`is not` 按 ==/!= |
 | `f(args)` `mod.f(args)` | 调用；外部函数自动 `declare i32 @f(...)` |
