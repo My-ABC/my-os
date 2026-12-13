@@ -1,6 +1,8 @@
 import ast
 from typing import TYPE_CHECKING
 
+from parse.if_ import _body
+
 if TYPE_CHECKING:
     from generator import GeneratorLLVM
 
@@ -19,6 +21,7 @@ def visit(node: ast.With, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             and ctx.func.value.id == 'c'
             and not ctx.args and not ctx.keywords):
         raise ValueError(f'unsupported with expr: {ast.dump(ctx)}')
-    for stmt in node.body:
-        gen._stmt(stmt)
+    # IR 无块概念（透明），但编译期仍要建作用域：
+    # 体内声明不泄漏到外层，与 if/for 分支语义一致。
+    _body(node.body, gen)
     return gen
