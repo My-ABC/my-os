@@ -191,6 +191,30 @@ c.Define      # 注解型整型宏（仅模块级整型常量）
 `byref` 与 `getadr` 的 IR 效果一致，都是取地址；区别只在语法位置
 限制——`byref` 专给调用实参用，`getadr` 到处能用。
 
+### `*p` 解引用（Starred 复用）
+
+`ast.Starred`（Python 里是解包语法）挪作 C 风格解引用——p2l 没有
+可迭代对象，解包语义不存在。`ast.parse` 接受的位置即可用：
+
+```python
+x = *p          # 读：*p -> load（等价 c.getval(p)）
+*p = v          # 写：解引用赋值（此前只能 p[0] = v）
+*p = *q         # 指针间拷贝
+return *p       # 返回解引用
+f(*p)           # 解引用作为实参
+x += *p         # 复合赋值右值
+```
+
+**注意**：`ast.parse` 接受但 `compile()` 判非法——`*p` 写法不是
+合法 Python（Pylance/py_compile 会报 "can't use starred expression
+here"），p2l 源文件因此不保证是合法 Python 子集，编辑器会标红，
+属已知妥协。
+
+**优先级陷阱**：`*` 绑定最松——`*p + 1` 解析为 `*(p + 1)`（指针
+算术，p2l 不支持会报错），`(*p) + 1` 反而是 SyntaxError。复合表达式
+里对解引用做运算请用 `c.getval(p)`：`x = c.getval(p) + 1`。
+`*p += 1`、`if *p:`、`while *p:` 语法上不被接受。
+
 ### 库调用
 
 库函数就是普通 `mod.fn(...)` 调用，链接时从 `libmyc.a` 解析：

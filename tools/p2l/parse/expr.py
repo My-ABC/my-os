@@ -67,6 +67,17 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
         v = gen.builder.load(ptr)
         gen.mark(v, gen.sign_of(ptr))
         return v
+    if isinstance(node, ast.Starred):
+        # *p -> 解引用（等价 c.getval(p)）。p2l 无可迭代对象，
+        # Starred 的"解包"语义不存在，挪作 C 风格解引用。
+        # 注意优先级与 C 不同：*p + 1 解析为 *(p + 1)，
+        # 复合表达式请改用 c.getval(p)。
+        p = emit(node.value, gen)
+        if not isinstance(p.type, ir.PointerType):
+            raise ValueError('deref of non-pointer')
+        v = gen.builder.load(p)
+        gen.mark(v, gen.sign_of(p))
+        return v
     if isinstance(node, ast.Attribute):
         # m.NAME / a.b.NAME：import 的模块限定全局变量 / c.Define 宏
         path = _qual_path(node, gen)

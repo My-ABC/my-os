@@ -121,6 +121,12 @@ class GeneratorLLVM(ast.NodeVisitor):
             ptr = self.builder.gep(base, [idx])
             self.mark(ptr, self.sign_of(base))
             return ptr
+        if isinstance(node, ast.Starred):
+            # *p = v：解引用赋值，p 本身就是元素指针
+            p = expr.emit(node.value, self)
+            if not isinstance(p.type, ir.PointerType):
+                raise ValueError('deref lvalue of non-pointer')
+            return p
         if isinstance(node, ast.Attribute):
             # m.g / a.b.g = v：模块限定全局变量可写
             path = expr._qual_path(node, self)
