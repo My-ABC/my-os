@@ -152,10 +152,10 @@ def main() -> t.CInt32:
     # 指针算术：p+n/n+p/p-n 按元素大小 GEP；p-q 得元素个数差
     sp: t.CCharPtr = "ptr-arith"        # char* 别名
     pa: t.CInt32 = *(sp + 1)             # 't' = 116
-    pb: t.CInt32 = *(4 + sp)             # '-' = 45
+    pb: t.CInt32 = *(4 + sp)             # 'a' = 97（下标4；'-'在下标3）
     pd: t.CInt32 = sp + 5 - sp           # ptrdiff 链式 = 5
     sp += 5
-    pe: t.CInt32 = *sp                   # 'a' = 97
+    pe: t.CInt32 = *sp                   # 'r' = 114（下标5）
     stdio.printf("parith pa=%d pb=%d pd=%d pe=%d\n", pa, pb, pd, pe)
 
     # match/switch（C 语义：fallthrough + break + default 位置敏感）
