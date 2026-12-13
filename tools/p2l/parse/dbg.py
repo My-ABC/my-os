@@ -42,6 +42,7 @@ class DebugInfo:
         self._types: dict = {}
         self._locs: dict = {}
         self._dbgdecl = None              # llvm.dbg.declare 的 ir.Function
+        self._gve: dict = {}              # 全局名 -> DIGlobalVariableExpression
 
     # ---------- 元数据构造 ----------
 
@@ -133,9 +134,19 @@ class DebugInfo:
                 'type': self.di_type(ty, sign, label),
                 'isLocal': 'Static' in quals, 'isDefinition': True},
                 distinct=True)
-            gvs.append(self._di('DIGlobalVariableExpression', {
-                'var': gv, 'expr': self.expr_di()}))
+            gve = self._di('DIGlobalVariableExpression', {
+                'var': gv, 'expr': self.expr_di()})
+            # 记名->GVE：GlobalVariable 创建处要把它挂到 !dbg，
+            # llc 靠 Global.getDebugInfo() 建立 GV<->DIE 关联——
+            # 只列在 CU globals 里不够，缺 !dbg 时 DIE 无
+            # DW_AT_location，gdb 对非 external 变量报
+            # <optimized out>
+            self._gve[stmt.target.id] = gve
+            gvs.append(gve)
         return gvs
+
+    def global_expr(self, name: str):
+        return self._gve.get(name)
 
     def _scan_macros(self, tree: ast.Module):
         # c.Define -> .debug_macinfo（DWARF -g3 等价物）。

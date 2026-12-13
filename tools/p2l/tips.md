@@ -163,6 +163,14 @@ unparse），`ptype`/`info locals` 直接显示 p2l 类型。
 llc 落成 `DW_TAG_formal_parameter`——gdb `info args` 只认它，
 否则参数混进 `info locals`（实测 `abs_val (v=5)` 帧信息正确）。
 
+**全局变量 DIE**：CU `globals:` 列表只是"声明集"——llc 建立
+`llvm::GlobalVariable` ↔ DIE 的关联靠挂在**全局变量本体**上的
+`!dbg`（DIGlobalVariableExpression）。缺它时 DIE 无
+`DW_AT_location`：external 变量 gdb 还能按符号名兜底，
+`c.Static`（internal linkage）变量直接 `<optimized out>`。
+`declare.py` 建全局时从 `_scan_globals` 预建的名字映射取 GVE
+挂上即可。
+
 **内核调试**：`make build P2L_DEBUG=-g` 让 `src/**/*.py` 带
 DWARF 进 `myos.bin`，配 QEMU gdbstub 直接源码级调内核：
 

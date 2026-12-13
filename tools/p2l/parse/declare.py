@@ -65,6 +65,10 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             else:
                 init = gen.coerce(v, ty)
         g = ir.GlobalVariable(gen.module, ty, name)
+        if gen.debug and gen._dbg is not None:
+            gve = gen._dbg.global_expr(name)
+            if gve is not None:
+                g.set_metadata('dbg', gve)
         if 'Static' in quals:
             g.linkage = 'internal'
         if 'Volatile' in quals:
