@@ -40,6 +40,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
         self.signs: list[dict[str, bool]] = [{}]     # 与 vars 平行：变量是否无符号
         self.vtypes: list[dict[str, ir.Type]] = [{}] # 与 vars 平行：声明的 LLVM 类型
+        self._dbg_pushed: list[bool] = [False]       # 与 vars 平行：本层是否推了 DILexicalBlock
         self.vsign: dict[int, bool] = {}             # id(value) -> 无符号?（表达式传播）
         self.func_sign: dict[str, bool] = {}         # 函数返回值是否无符号
         self.builder: ir.IRBuilder | None = None
@@ -102,15 +103,29 @@ class GeneratorLLVM(ast.NodeVisitor):
 
     # ---------- 作用域 / 符号跟踪 ----------
 
-    def enter_scope(self) -> None:
+    def enter_scope(self, line: int = 0, col: int = 0,
+                    dbg_block: bool = True) -> None:
         self.vars.append({})
         self.signs.append({})
         self.vtypes.append({})
+        pushed = False
+        d = self._dbg
+        if (dbg_block and self.debug and d is not None
+                and d.scope_sp is not None):
+            # {} 块 -> DILexicalBlock，让同名遮蔽变量的 DIE 落在
+            # 各自词法作用域，gdb 按 PC 区分。函数体本身不算块
+            # （functiondef 传 dbg_block=False，变量直接挂
+            # DISubprogram，与 clang 一致）。
+            d.push_block(line, col)
+            pushed = True
+        self._dbg_pushed.append(pushed)
 
     def leave_scope(self) -> None:
         self.vars.pop()
         self.signs.pop()
         self.vtypes.pop()
+        if self._dbg_pushed.pop() and self._dbg is not None:
+            self._dbg.pop_block()
 
     def mark(self, v: ir.Value | None, sign: bool) -> None:
         if v is not None:

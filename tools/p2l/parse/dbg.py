@@ -38,6 +38,7 @@ class DebugInfo:
         self.cu = None
         self.file = None
         self.scope_sp = None              # 当前函数的 DISubprogram
+        self.block_stack: list = []       # 词法块栈（DILexicalBlock）
         self._types: dict = {}
         self._locs: dict = {}
         self._dbgdecl = None              # llvm.dbg.declare 的 ir.Function
@@ -188,19 +189,43 @@ class DebugInfo:
             'spFlags': ir.DIToken(flags)},
             distinct=True)
         self.scope_sp = sp
+        self.block_stack = []
         return sp
 
     def leave_subprogram(self) -> None:
         self.scope_sp = None
+        self.block_stack = []
+
+    def push_block(self, line: int, col: int) -> None:
+        # if/for/while/with 体等 {} 块 -> DILexicalBlock；嵌套时
+        # 父级是内层块，否则是 DISubprogram。变量 DIE 挂到最内层
+        # 块上，同名遮蔽变量（with c.scope() 里的 z）才能被 gdb
+        # 按 PC 区分，否则两个 z 都落在 subprogram 作用域、gdb
+        # 只认一个。
+        parent = self.block_stack[-1] if self.block_stack else self.scope_sp
+        self.block_stack.append(self._di('DILexicalBlock', {
+            'scope': parent, 'file': self.file,
+            'line': line or 0, 'column': col or 0}))
+
+    def pop_block(self) -> None:
+        if self.block_stack:
+            self.block_stack.pop()
+
+    def _scope(self):
+        return self.block_stack[-1] if self.block_stack else self.scope_sp
 
     def location(self, line: int, col: int = 0):
         line = line or 0
-        key = (line, col or 0)
+        scope = self._scope()
+        # scope 必须是最内层词法块：llc 按指令 DILocation.scope
+        # 重建作用域树，块内指令若仍指 subprogram，块 DIE 不会
+        # 生成、块内变量的 scope 引用落空（实测 llc-14 丢块）。
+        key = (line, col or 0, id(scope))
         hit = self._locs.get(key)
         if hit is None:
             hit = self._di('DILocation', {
                 'line': line, 'column': col or 0,
-                'scope': self.scope_sp, 'inlinedAt': None})
+                'scope': scope, 'inlinedAt': None})
             self._locs[key] = hit
         return hit
 
@@ -215,7 +240,7 @@ class DebugInfo:
             self._dbgdecl = ir.Function(
                 self.module, fty, 'llvm.dbg.declare')
         dv = self._di('DILocalVariable', {
-            'name': name, 'scope': self.scope_sp,
+            'name': name, 'scope': self._scope(),
             'file': self.file, 'line': line or 0,
             'type': self.di_type(ty, sign, tyname)})
         self.gen.builder.call(

@@ -9,7 +9,11 @@ if TYPE_CHECKING:
 
 
 def _body(stmts: list[ast.stmt], gen: 'GeneratorLLVM') -> None:
-    gen.enter_scope()
+    # 块的词法位置取首条语句（DWARF 行号本就语句级粒度）
+    first = stmts[0] if stmts else None
+    gen.enter_scope(
+        line=getattr(first, 'lineno', 0),
+        col=getattr(first, 'col_offset', -1) + 1)
     for stmt in stmts:
         gen._stmt(stmt)
     gen.leave_scope()

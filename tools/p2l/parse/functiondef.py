@@ -125,7 +125,8 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     gen._dbg_line = node.lineno
     gen._dbg_col = node.col_offset + 1
     gen.in_func = True
-    gen.enter_scope()
+    # 函数体作用域 = DISubprogram 本身，不再套 DILexicalBlock
+    gen.enter_scope(dbg_block=False)
     if gen.debug:
         # def 行锚点：asmfix.py 依赖 .s 里存在一条 def 行的
         # prologue_end .loc 来给函数序言补行号；无参函数没有

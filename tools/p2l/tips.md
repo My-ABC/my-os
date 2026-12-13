@@ -133,6 +133,15 @@ v1 限制：行号粒度到**语句**（块内表达式共享该语句位置）�
 p2l 注解原文（`t.CInt8`、`t.CPtr | t.CInt32`，剥离 quals 后
 unparse），`ptype`/`info locals` 直接显示 p2l 类型。
 
+**词法块作用域**：`if`/`for`/`while`/`with c.scope()` 的体会
+生成 `DILexicalBlock`，块内变量 DIE 挂到最内层块（函数体本身
+直接挂 DISubprogram，与 clang 一致）；块内指令的
+`DILocation`.scope 同样指向最内层块——llc 按指令位置重建
+作用域树，缺了这步块 DIE 不会生成。效果：`with c.scope()`
+里声明的同名 `z` 与外层 `z` 在 gdb 里按 PC 正确区分（此前
+两个 DIE 都在 subprogram 作用域，gdb 只认一个）。块位置取
+块内首条语句。
+
 **内核调试**：`make build P2L_DEBUG=-g` 让 `src/**/*.py` 带
 DWARF 进 `myos.bin`，配 QEMU gdbstub 直接源码级调内核：
 
