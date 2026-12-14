@@ -4,6 +4,9 @@
 import t, c
 
 PIT_FREQUENCY: c.Define = 100
+PIT_CHANNEL0: c.Define = 0x40
+PIT_COMMAND: c.Define = 0x43
+PIT_BASE_FREQ: c.Define = 1193182
 
 
 def pit_init(hz: t.CUInt32) -> t.CVoid: ...

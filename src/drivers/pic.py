@@ -1,31 +1,28 @@
 import t, c
 import io  # 外部模块：inb/outb 不存在 io.py，剥前缀走 vararg extern
 
-PIC1_COMMAND: c.Define = 0x20
-PIC1_DATA: c.Define = 0x21
-PIC2_COMMAND: c.Define = 0xA0
-PIC2_DATA: c.Define = 0xA1
-PIC_EOI: c.Define = 0x20
+# PIC1_COMMAND/PIC1_DATA/PIC2_COMMAND/PIC2_DATA/PIC_EOI 由
+# include/drivers/pic.pyi 提供（同名 .pyi+.py 合并）
 
 
 def pic_remap() -> t.CVoid:
-    mask1: t.CUInt8 = io.inb(0x21)
-    mask2: t.CUInt8 = io.inb(0xA1)
+    mask1: t.CUInt8 = io.inb(PIC1_DATA)
+    mask2: t.CUInt8 = io.inb(PIC2_DATA)
 
-    io.outb(0x20, 0x11)
-    io.outb(0xA0, 0x11)
+    io.outb(PIC1_COMMAND, 0x11)
+    io.outb(PIC2_COMMAND, 0x11)
 
-    io.outb(0x21, 0x20)
-    io.outb(0xA1, 0x28)
+    io.outb(PIC1_DATA, PIC_EOI)
+    io.outb(PIC2_DATA, 0x28)
 
-    io.outb(0x21, 0x04)
-    io.outb(0xA1, 0x02)
+    io.outb(PIC1_DATA, 0x04)
+    io.outb(PIC2_DATA, 0x02)
 
-    io.outb(0x21, 0x01)
-    io.outb(0xA1, 0x01)
+    io.outb(PIC1_DATA, 0x01)
+    io.outb(PIC2_DATA, 0x01)
 
-    io.outb(0x21, mask1)
-    io.outb(0xA1, mask2)
+    io.outb(PIC1_DATA, mask1)
+    io.outb(PIC2_DATA, mask2)
 
 
 def pic_set_mask(irq: t.CUInt8) -> t.CVoid:
