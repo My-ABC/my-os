@@ -227,6 +227,19 @@ p2l-exe: $(LIBMYC_A)
 	$(LD) -m elf_i386 -nostdlib -e _start -o $(if $(OUT),$(OUT),$(BUILD_DIR)/p2l.elf) \
 		$(BUILD_DIR)/p2l-tmp.o $(LIBMYC_A)
 
+# p2l libmyc 游戏/示例：.py -> .ll -> .o -> .elf（链 libmyc.a，入口 _start）
+# --include mini-libc/include 让 stdlib/time/syscall 等 .pyi 存根提供
+# 类型化 extern 声明；libmyc 实现仍以静态库链接，不重复编译进 ELF。
+# 用法: make blibc-game IN=mini-libc/examples/guess_number.py [OUT=build/guess.elf]
+blibc-game: $(LIBMYC_A)
+	@test -n "$(IN)" || { echo "usage: make blibc-game IN=<input.py> [OUT=<output.elf>]"; exit 1; }
+	mkdir -p $(BUILD_DIR)
+	$(P2L) --include mini-libc/include $(IN) -o $(BUILD_DIR)/blibc-game.ll
+	$(LLC) -filetype=obj -o $(BUILD_DIR)/blibc-game.o $(BUILD_DIR)/blibc-game.ll
+	$(LD) -m elf_i386 -nostdlib -e _start \
+		-o $(if $(OUT),$(OUT),$(BUILD_DIR)/$(basename $(notdir $(IN) .py)).elf) \
+		$(BUILD_DIR)/blibc-game.o $(LIBMYC_A)
+
 # p2l 宿主机可执行：.py -> .ll -> .o -> gcc -m32 -no-pie 链 glibc。
 # 注意区别于 p2l-exe：后者链 libmyc.a 走 MyOS syscall ABI，
 # int 0x80 在宿主机落到 ia32 兼容表（IO 全哑）；本目标链接
@@ -423,4 +436,4 @@ clean:
 	rm -rf build $(KERNEL) $(ISO) test/__pycache__ \
 		test/python/__pycache__ test/integration/__pycache__
 
-.PHONY: build libmyc shell3 examples test test-qemu test-qemu-highmem test-libmyc p2l p2l-exe disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean
+.PHONY: build libmyc shell3 examples test test-qemu test-qemu-highmem test-libmyc p2l p2l-exe blibc-game p2l-host disk run run-kernel run-nographic run-serial run-disk run-q35 run-q35-nographic iso run-iso boot-img superdisk run-superdisk debug clean
