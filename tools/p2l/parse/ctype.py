@@ -1,35 +1,32 @@
 import ast
 from llvmlite import ir
 
-# c.Static[T] / c.Extern[T] / c.Volatile[T] 注解包装：
+# c.Static[T] / c.Extern[T] / c.Volatile[T] / c.Const[T] 注解包装：
 # 剥掉外层资格注解，返回 (内层类型表达式, 资格集合)。
 # 资格也可以不写下标、直接混进 | 链：t.CInt32 | c.Volatile、
 # c.Static[c.Volatile | t.CUInt32] 均可（等价 c.Volatile[t.CInt32]）。
 # 仅 declare/import 层使用；函数参数/返回注解不支持（由
 # ir_type_sign 报 unsupported type expr）。
-_QUALS = {'Static', 'Extern', 'Volatile'}
+_QUALS = {'Static', 'Extern', 'Volatile', 'Const'}
 
 
 def _qual_name(n: ast.expr) -> str | None:
-    # c.Static/c.Extern/c.Volatile（c 命名空间限定词）或
-    # t.CConst[T] / | t.CConst（t 命名空间 const 限定词）
+    # c.Static/c.Extern/c.Volatile/c.Const（c 命名空间限定词）
     if not (isinstance(n, ast.Attribute)
             and isinstance(n.value, ast.Name)):
         return None
     if n.value.id == 'c' and n.attr in _QUALS:
         return n.attr
-    if n.value.id == 't' and n.attr == 'CConst':
-        return 'Const'
     return None
 
 
 def _is_qual_attr(n: ast.expr) -> bool:
-    # 裸限定词（无下标）：t.CInt32 | c.Volatile / | t.CConst 中的形式
+    # 裸限定词（无下标）：t.CInt32 | c.Volatile / | c.Const 中的形式
     return _qual_name(n) is not None
 
 
 def _is_qual_sub(n: ast.expr) -> bool:
-    # 限定词[...] 包装：c.Volatile[t.CInt32] / t.CConst[t.CInt32]
+    # 限定词[...] 包装：c.Volatile[t.CInt32] / c.Const[t.CInt32]
     return (isinstance(n, ast.Subscript)
             and _qual_name(n.value) is not None)
 
@@ -150,6 +147,18 @@ def _is_t_sub(n: ast.expr, names: tuple) -> bool:
             and n.value.attr in names)
 
 
+def _is_c_const(n: ast.expr) -> bool:
+    # c.Const 裸属性或 c.Const[...] 下标（const 限定词）
+    if isinstance(n, ast.Attribute):
+        return (isinstance(n.value, ast.Name) and n.value.id == 'c'
+                and n.attr == 'Const')
+    return (isinstance(n, ast.Subscript)
+            and isinstance(n.value, ast.Attribute)
+            and isinstance(n.value.value, ast.Name)
+            and n.value.value.id == 'c'
+            and n.value.attr == 'Const')
+
+
 def ir_type_sign(ann: ast.expr | None,
                  gen=None) -> tuple[ir.Type, bool]:
     # t.CXxx | t.CPtr | ... -> (LLVM 类型, 无符号?)；指针/数组取
@@ -210,12 +219,19 @@ def ir_type_sign(ann: ast.expr | None,
                            if isinstance(inner, ir.VoidType) else inner)
                 set_base(ir.PointerType(pointee), isign)
             continue
-        if _is_t_sub(p, ('CConst',)):
+        if _is_c_const(p):
             # const 限定词在指针/数组目标上无类型效果（quals 应已
             # 被 split_quals 剥掉；嵌套 slice 内递归到达时透明处理）
-            inner, isign = ir_type_sign(p.slice, gen)
-            set_base(inner, isign)
+            if isinstance(p, ast.Subscript):
+                inner, isign = ir_type_sign(p.slice, gen)
+                set_base(inner, isign)
+            # 裸 c.Const：直接跳过
             continue
+        if _is_t_sub(p, ('CConst',)) or (
+                isinstance(p, ast.Attribute)
+                and isinstance(p.value, ast.Name) and p.value.id == 't'
+                and p.attr == 'CConst'):
+            raise ValueError('t.CConst was renamed to c.Const')
         if not (isinstance(p, ast.Attribute)
                 and isinstance(p.value, ast.Name) and p.value.id == 't'):
             raise ValueError(f'unsupported type expr: {ast.dump(p)}')
@@ -232,8 +248,6 @@ def ir_type_sign(ann: ast.expr | None,
             raise ValueError(
                 f't.{name} needs a type subscript '
                 f'(t.{name}[T] / t.{name}[T, N])')
-        elif name == 'CConst':
-            pass   # 裸 const 限定词：类型无效果
         elif name == 'CVoid':
             if base is not None or void_base:
                 raise ValueError('type expr has multiple base types')

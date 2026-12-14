@@ -258,7 +258,7 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
 - **数组形参衰变**：`def f(a: t.CArrayN[t.CInt32, 4])` 签名为
   `i32*`（同 `int a[4]` -> `int *a`）；返回数组类型报错
 - **数组全局**：模块级 `t.CArrayN` -> LLVM global `[N x T]`，
-  `t.CConst` 组合落 `.rodata`；`.pyi` extern 数组声明同样支持
+  `c.Const` 组合落 `.rodata`；`.pyi` extern 数组声明同样支持
 - 模块级初始化必须是常量
 - `c.Define` 只能用于模块级整型常量：不能放表达式、不能在函数内
   使用或赋值；适合做常量配置（版本号、缓冲区大小等）
@@ -363,13 +363,13 @@ expl: c.Extern[t.CInt32] = 3             # 显式 external（与默认相同）
 ticks: c.Volatile[t.CInt32] = 0          # volatile：每次访存生成 volatile 访存
 ticks2: t.CInt32 | c.Volatile = 0        # | 链内裸写法，等价上一行
 ticks3: c.Static[c.Volatile | t.CUInt32] = 0  # 资格可叠加/混排
-KMAX: t.CConst[t.CInt32] = 42        # const：模块级 -> LLVM constant (.rodata)
-MASK: t.CInt32 | t.CConst = 0xFF     # | 链内裸写法等价
+KMAX: c.Const[t.CInt32] = 42        # const：模块级 -> LLVM constant (.rodata)
+MASK: t.CInt32 | c.Const = 0xFF     # | 链内裸写法等价
 ```
 
 - 仅**模块级**变量可用 linkage 资格（`c.Static`/`c.Extern`）；函数内
-  alloca 无 linkage 概念，用了报错。`c.Volatile`/`t.CConst` 两级皆可
-- **`t.CConst`**：`t.CConst[T]` 或 `T | t.CConst`。
+  alloca 无 linkage 概念，用了报错。`c.Volatile`/`c.Const` 两级皆可
+- **`c.Const`**：`c.Const[T]` 或 `T | c.Const`。
   - 模块级全局 → `@x = constant`（进 `.rodata`，nm 显示 `R`）
   - 函数参数/返回注解接受但忽略（C 里顶层 const 本就是 no-op）；
     `c.Volatile` 等其它资格在参数/返回仍报错
@@ -377,7 +377,7 @@ MASK: t.CInt32 | t.CConst = 0xFF     # | 链内裸写法等价
     对 const 全局的二次赋值不做编译期检查（LLVM 层面是只读内存，
     写入属未定义行为）
   - `const T *p` 的指针目标 const：LLVM 不透明指针下无差异，
-    `t.CConst[t.CCharPtr]` 与 `t.CCharPtr` 生成相同 IR
+    `c.Const[t.CCharPtr]` 与 `t.CCharPtr` 生成相同 IR
 - `c.Static` 全局与 `@c.Static` 函数同规则：`_collect` 不收录，
   `from m import priv` 报 "no exported name"，`m.priv` 报 "no name"
 - **`c.Volatile`**：对该变量的每次直接读写生成 `load volatile` /

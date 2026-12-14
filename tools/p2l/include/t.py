@@ -54,10 +54,4 @@ class CArrayN[T, N]:
     pass
 
 
-# t.CConst[T] 或 | 链内裸 t.CConst：const 限定词。
-# 模块级全局 -> LLVM constant（.rodata）；参数/返回/局部变量忽略。
-class CConst[T]:
-    pass
-
-
 TYPE_CHECKING = False   # if t.TYPE_CHECKING: ... -> 转译期跳过（类型检查专用）

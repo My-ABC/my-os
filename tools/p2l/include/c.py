@@ -39,6 +39,13 @@ class Volatile:
     def __class_getitem__(cls, item: Any) -> Any: ...
 
 
+class Const:
+    # c.Const[T] 或 | 链内裸 c.Const：const 限定词。
+    # 模块级全局 -> LLVM constant（.rodata）；参数/返回/局部忽略。
+    @classmethod
+    def __class_getitem__(cls, item: Any) -> Any: ...
+
+
 class cast:
     # c.cast[T](x) -> (T)x 显式转换；T 用 t.CXxx | t.CPtr 链
     @classmethod
