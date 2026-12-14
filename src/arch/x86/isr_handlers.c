@@ -1,6 +1,6 @@
 #include "stdint.h"
 #include "vga.h"
-#include "pic.h"
+#include "pic.h" // 目前是pic.pyi和pit.pyi
 #include "pit.h"
 #include "keyboard.h"
 #include "vbe.h"

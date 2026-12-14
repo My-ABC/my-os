@@ -43,6 +43,9 @@ def _mod_prefix(path: str, gen: 'GeneratorLLVM') -> str | None:
 
 
 def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
+    if isinstance(node, ast.Starred):
+        raise ValueError('line %d: *p dereference is not supported; '
+                         'use c.getval(p) or p[0]' % node.lineno)
     if isinstance(node, ast.Constant):
         if (isinstance(node.value, str)
                 and getattr(node, '_p2l_char', False)):
@@ -77,17 +80,6 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
         assert gen.builder is not None
         v = gen.builder.load(ptr)
         gen.mark(v, gen.sign_of(ptr))
-        return v
-    if isinstance(node, ast.Starred):
-        # *p -> 解引用（等价 c.getval(p)）。p2l 无可迭代对象，
-        # Starred 的"解包"语义不存在，挪作 C 风格解引用。
-        # 注意优先级与 C 不同：*p + 1 解析为 *(p + 1)，
-        # 复合表达式请改用 c.getval(p)。
-        p = emit(node.value, gen)
-        if not isinstance(p.type, ir.PointerType):
-            raise ValueError('deref of non-pointer')
-        v = gen.builder.load(p)
-        gen.mark(v, gen.sign_of(p))
         return v
     if isinstance(node, ast.Attribute):
         # m.NAME / a.b.NAME：import 的模块限定全局变量 / c.Define 宏
@@ -535,7 +527,7 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
 def _incdec(node: ast.Call, gen: 'GeneratorLLVM', kind: str) -> ir.Value:
     # ++/-- 内建：c.left_add(x)=++x、c.right_add(x)=x++、
     # c.left_sub(x)=--x、c.right_sub(x)=x--。
-    # x 为任意 lvalue（Name / p[i] / *p）；指针按元素 GEP，
+    # x 为任意 lvalue（Name / p[i] / p[0]）；指针按元素 GEP，
     # 数值类型加减 delta；返回新值（left）或旧值（right）。
     if node.keywords or len(node.args) != 1:
         raise ValueError(f'c.{kind} takes exactly one argument')

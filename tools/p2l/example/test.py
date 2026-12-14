@@ -140,22 +140,21 @@ def main() -> t.CInt32:
         n0 += 8
     stdio.printf("is none checks = %d\n", n0)   # 14
 
-    # *p 解引用（ast.Starred）：读 / 写 / 指针间拷贝 / 实参
-    # （注意：*p 不是合法 Python，复合表达式用 c.getval(p)）
+    # 解引用：c.getval(p) 读 / p[0] 读写 / 指针间拷贝 / 实参
     dp: t.CInt32 | t.CPtr = c.getadr(x)
-    dv: t.CInt32 = *dp                  # 读：等价 c.getval(dp)
-    *dp = dv + 5                        # 写：解引用赋值（x += 5）
+    dv: t.CInt32 = c.getval(dp)          # 读：等价 dp[0]
+    dp[0] = dv + 5                       # 写：解引用赋值（x += 5）
     dq: t.CInt32 | t.CPtr = c.getadr(y)
-    *dq = *dp                           # 指针间拷贝：y = x
-    stdio.printf("deref dv=%d x=%d dq=%d\n", dv, c.getval(dp), *dq)
+    dq[0] = c.getval(dp)                 # 指针间拷贝：y = x
+    stdio.printf("deref dv=%d x=%d dq=%d\n", dv, c.getval(dp), c.getval(dq))
 
     # 指针算术：p+n/n+p/p-n 按元素大小 GEP；p-q 得元素个数差
     sp: t.CCharPtr = "ptr-arith"        # char* 别名
-    pa: t.CInt32 = *(sp + 1)             # 't' = 116
-    pb: t.CInt32 = *(4 + sp)             # 'a' = 97（下标4；'-'在下标3）
+    pa: t.CInt32 = c.getval(sp + 1)      # 't' = 116
+    pb: t.CInt32 = c.getval(4 + sp)      # 'a' = 97（下标4；'-'在下标3）
     pd: t.CInt32 = sp + 5 - sp           # ptrdiff 链式 = 5
     sp += 5
-    pe: t.CInt32 = *sp                   # 'r' = 114（下标5）
+    pe: t.CInt32 = c.getval(sp)          # 'r' = 114（下标5）
     stdio.printf("parith pa=%d pb=%d pd=%d pe=%d\n", pa, pb, pd, pe)
 
     # match/switch（C 语义：fallthrough + break + default 位置敏感）
@@ -191,7 +190,19 @@ def main() -> t.CInt32:
     c.left_add(ip)                         # ++ip -> 指向 'y'
     stdio.printf("incdec ia=%d ib=%d idd=%d ie=%d ii=%d ip=%d\n",
                  ia, ib, idd, ie, ii,
-                 c.cast[t.CInt32](*ip))        # 5 7 7 5 5 121('y')
+                 c.cast[t.CInt32](c.getval(ip)))  # 5 7 7 5 5 121('y')
+
+    # 位运算六件套：<< >> & | ^ ~
+    # >> 按左操作数符号分派：有符号 ashr、无符号 lshr
+    bw: t.CInt32 = (6 << 2) | (12 >> 1)      # 24 | 6 = 30
+    bw = bw & 0b11100                       # 28
+    bw = bw ^ 0b01100                       # 16（28^12）
+    bw = ~bw                                # ~16 = -17
+    neg: t.CInt32 = -8
+    sa: t.CInt32 = neg >> 1                 # 算术右移 = -4
+    ub: t.CUInt32 = 0x80000000
+    la: t.CUInt32 = ub >> 1                 # 逻辑右移 = 0x40000000
+    stdio.printf("bitops bw=%d sa=%d la=%d\n", bw, sa, la)  # -17 -4 1073741824
 
     # 递归 fib：输入 1..10
     fib_n: t.CInt32

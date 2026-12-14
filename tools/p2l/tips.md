@@ -323,7 +323,7 @@ c.scope()     # with c.scope(): 透明块
 c.Define      # 注解型整型宏（仅模块级整型常量）
 ```
 
-`++`/`--` 的 lvalue 可以是变量、`p[i]`、`*p`（写作 `c.right_add(*p)`）；
+`++`/`--` 的 lvalue 可以是变量、`p[i]`、`p[0]`（即 `*p`）；
 指针按元素 GEP（`char*` 前进 1 字节、`int*` 前进 4），数值/浮点加减。
 只要副作用不要返回值时直接 `i += 1` 更简洁。
 
@@ -367,40 +367,16 @@ MASK: t.CInt32 | t.CConst = 0xFF     # | 链内裸写法等价
   - 资格可写成 `c.Volatile[T]`、`T | c.Volatile`、或与其它资格
     嵌套组合；裸 `c.Volatile`（无类型）报错
   - **v1 限制——以下访问形式不携带 volatile**（生成普通访存）：
-    - `p: t.CPtr = c.getadr(v); *p` / `c.getval(p)`：指针值不带
+    - `p: t.CPtr = c.getadr(v); p[0]` / `c.getval(p)`：指针值不带
       类型限定，解引用时 volatile 信息已丢
     - `c.byref(v)` 传给函数后，对方解引用同样不 volatile
     - `v` 是数组元素/结构体成员时的 `v[i]`、`s.field`（待实现）
     - volatile 指针指向的**目标**：`p: c.Volatile[t.CPtr]` 只让
-      `p` 本身的读写 volatile，`*p` 的目标访存不受影响
+      `p` 本身的读写 volatile，解引用目标的访存不受影响
       （C 里 `T * volatile p` 与 `volatile T *p` 是两个维度，
       p2l v1 只支持前者——"变量本身"volatile）
 - 函数的 linkage 仍走装饰器 `@c.Static`/`@c.Extern`（参数/返回
   注解不支持 `c.Static[T]` 包装）
-
-### `*p` 解引用（Starred 复用）
-
-`ast.Starred`（Python 里是解包语法）挪作 C 风格解引用——p2l 没有
-可迭代对象，解包语义不存在。`ast.parse` 接受的位置即可用：
-
-```python
-x = *p          # 读：*p -> load（等价 c.getval(p)）
-*p = v          # 写：解引用赋值（此前只能 p[0] = v）
-*p = *q         # 指针间拷贝
-return *p       # 返回解引用
-f(*p)           # 解引用作为实参
-x += *p         # 复合赋值右值
-```
-
-**注意**：`ast.parse` 接受但 `compile()` 判非法——`*p` 写法不是
-合法 Python（Pylance/py_compile 会报 "can't use starred expression
-here"），p2l 源文件因此不保证是合法 Python 子集，编辑器会标红，
-属已知妥协。
-
-**优先级陷阱**：`*` 绑定最松——`*p + 1` 解析为 `*(p + 1)`（指针
-算术，p2l 不支持会报错），`(*p) + 1` 反而是 SyntaxError。复合表达式
-里对解引用做运算请用 `c.getval(p)`：`x = c.getval(p) + 1`。
-`*p += 1`、`if *p:`、`while *p:` 语法上不被接受。
 
 ### 库调用
 
