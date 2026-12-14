@@ -87,6 +87,17 @@ from helpers import add as plus    # as 别名
   `m.x` 均报 `has no exported name`。签名/类型以 `.pyi` 为准。
 - `.pyi` 可放任意搜索根：与 `.py` 同目录（Python 惯例），或
   `--include` 目录（内核 `include/`，对标 `.h` 位置）。
+- **`.pyi+.py` 宏合并**：编译 `.py` 时，同名 `.pyi`（同目录 →
+  `--root` 相对模块路径下各搜索根，依次查找）的 `c.Define` 宏自动
+  并入本模块命名空间——宏的单一事实源放 `.pyi`，`.py` 不必重复
+  定义（`.py` 自身的 `c.Define` 后写覆盖存根值，实现为准）。
+  函数/全局不合并：`.py` 是自身定义的唯一权威。
+  合并的宏与 `.py` 自带 `c.Define` 一样**只收整型字面量**——
+  `X: c.Define = A + 1` 这类表达式/宏引用在 `.py`/`.pyi`/导入
+  三处都明确报错（`c.Define requires int constant`），需写字面量。
+- **`.pyi` 与 `.h` 宏需人工同步**：`.pyi` 是 p2l 消费者看到的契约，
+  `.h` 是 C 消费者看到的契约——同一 `#define`/`c.Define` 两处
+  必须同值，改一处忘改另一处会造成 p2l/C 行为分歧（无编译期检查）
 
 ```python
 # include/drivers/pit.pyi —— 对标原 pit.h（实现在 src/drivers/pit.py）

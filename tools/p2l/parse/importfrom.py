@@ -121,6 +121,47 @@ def _find_stub(mod: str, gen: 'GeneratorLLVM',
     return None
 
 
+def merge_self_stub(gen: 'GeneratorLLVM') -> None:
+    # 同名 .pyi 的 c.Define 宏并入当前模块命名空间（.pyi+.py 合并）：
+    # 存根先载、.py 自身的 c.Define 后写覆盖——实现为准。
+    # 函数/全局不合并：.py 是自身定义的唯一权威，避免 extern 冲突。
+    # 查找顺序：同目录同名 .pyi -> root_dir 相对模块路径经
+    # _find_stub（覆盖 src_dir/root_dir/stub_dirs 各根下的
+    # 同路径 .pyi）。不设裸文件名兜底——避免无关同名 .pyi 误匹配。
+    cur = gen.cur_file
+    if not cur or not cur.endswith('.py'):
+        return
+    cands = [os.path.splitext(cur)[0] + '.pyi']
+    if gen.root_dir:
+        rel = os.path.relpath(cur, gen.root_dir)
+        if not rel.startswith('..'):
+            mod = os.path.splitext(rel)[0].replace(os.sep, '.')
+            p = _find_stub(mod, gen)
+            if p is not None:
+                cands.append(p)
+    seen: set[str] = set()
+    for path in cands:
+        real = os.path.realpath(path)
+        if real in seen or not os.path.isfile(real):
+            continue
+        seen.add(real)
+        with open(real) as f:
+            src = f.read()
+        tree = ast.parse(src, filename=real)
+        litmark.mark(tree, src)
+        for stmt in tree.body:
+            if isinstance(stmt, ast.AnnAssign) \
+                    and isinstance(stmt.target, ast.Name) \
+                    and _is_define(stmt):
+                v = stmt.value
+                if not (isinstance(v, ast.Constant)
+                        and isinstance(v.value, int)):
+                    raise ValueError(
+                        f'{real}: c.Define requires int constant')
+                gen.macros[stmt.target.id] = v.value
+        return   # 只用解析顺序里第一个命中的存根
+
+
 def _is_define(stmt: ast.AnnAssign) -> bool:
     ann = stmt.annotation
     return (isinstance(ann, ast.Attribute) and ann.attr == 'Define'
