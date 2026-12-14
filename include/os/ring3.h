@@ -56,6 +56,10 @@ int ring3_kill(uint32_t pid);
  * orphaned children cannot keep the terminal busy. */
 void ring3_kill_vt(uint32_t vt);
 int ring3_user_range_permitted(uint32_t addr);
+/* Demand-map one not-present page of the current process mm
+ * (NX|USER|WRITABLE, zeroed). Shared by the isr14 fault path and
+ * syscall buffer validation. */
+int ring3_demand_map_page(uint32_t page);
 struct irq_frame *ring3_terminate_current(void);
 
 /* Fixed user page holding the signal restorer stub

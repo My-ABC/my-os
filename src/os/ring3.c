@@ -574,6 +574,35 @@ int ring3_user_range_permitted(uint32_t addr) {
     return 0;
 }
 
+/* Demand-map one not-present user page into the current process mm:
+ * allocate a physical page, install a NX user PTE, zero it. Shared by
+ * the page-fault path (trap.c isr14) and syscall buffer validation
+ * (syscall.c) so both get identical semantics — a permitted-but-
+ * unmapped page (stack growth, registered heap) must not be treated
+ * differently depending on who touches it. Returns 1 on success; 0
+ * when there is no current mm, the page is already mapped, the
+ * allocation fails, or the map is refused. The caller must run under
+ * the target mm's address space so the final memset reaches the new
+ * mapping — both callers do (user faults and syscalls keep CR3). */
+int ring3_demand_map_page(uint32_t page) {
+    struct user_mm *mm = ring3_current_mm();
+    if (mm == 0) return 0;
+    page &= ~(PAGE_SIZE - 1U);
+    /* Already mapped (present or reserved-bit PTE): refuse instead of
+     * leaking the fresh allocation or livelocking on overwrite — same
+     * guard isr14_demand_map had. */
+    if (paging_mm_get_phys(mm, page) != 0U) return 0;
+    uint64_t physical_page = pmm_alloc_page();
+    if (physical_page == 0U) return 0;
+    if (!paging_mm_map(mm, page, physical_page,
+                       PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER | PAGE_NX)) {
+        pmm_free_page(physical_page);
+        return 0;
+    }
+    memset((void *)(uintptr_t)page, 0, PAGE_SIZE);
+    return 1;
+}
+
 struct irq_frame *ring3_terminate_current(void) {
     uint32_t flags = irq_save();
     if (current_process < 0) {

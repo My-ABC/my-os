@@ -406,7 +406,9 @@ uint32_t sys_user_heap_allocated(uint32_t addr) {
  * PAE_WRITABLE. This also rejects the borrowed supervisor identity
  * map below 4 MiB that paging_mm_create copies into every user_mm —
  * without the USER/WRITABLE checks a syscall pointer into that range
- * would read/write arbitrary physical memory as the kernel. */
+ * would read/write arbitrary physical memory as the kernel.
+ * Callers go through sys_user_page_ensure, which demand-maps
+ * permitted-but-unmapped pages before falling back to this check. */
 static int sys_user_page_ok(uint32_t page, int writable) {
     struct user_mm *mm = ring3_current_mm();
     if (mm == 0) return 0;
@@ -416,13 +418,31 @@ static int sys_user_page_ok(uint32_t page, int writable) {
     return 1;
 }
 
+/* Like sys_user_page_ok, but first demand-maps a permitted-but-
+ * unmapped page (stack growth window or a live heap node's range) via
+ * ring3_demand_map_page — the same helper the isr14 fault path uses.
+ * Syscall buffers therefore get identical on-demand semantics to
+ * plain user accesses: a stack array need not be pre-faulted before
+ * IO_READ/FS/RTC-style calls. Pages outside the permitted ranges, protected
+ * PTEs, and allocation failures still fail the check. */
+static int sys_user_page_ensure(uint32_t page, int writable) {
+    if (sys_user_page_ok(page, writable)) return 1;
+    if (!paging_is_user_address(page)) return 0;
+    if (!ring3_user_range_permitted(page) &&
+        sys_user_heap_allocated(page) == 0U) {
+        return 0;
+    }
+    if (!ring3_demand_map_page(page)) return 0;
+    return sys_user_page_ok(page, writable);
+}
+
 static int sys_user_buffer_ok(uint32_t addr, uint32_t len, int writable) {
     if (len == 0U) return 1;
     if (addr >= USER_SPACE_END || len > USER_SPACE_END - addr) return 0;
     uint32_t last = addr + len - 1U;
     for (uint32_t page = addr & ~(PAGE_SIZE - 1U); page <= last;
          page += PAGE_SIZE) {
-        if (!sys_user_page_ok(page, writable)) {
+        if (!sys_user_page_ensure(page, writable)) {
             return 0;
         }
     }
@@ -439,7 +459,7 @@ static int sys_copy_user_string(uint32_t addr, char *dst, uint32_t dst_size) {
         if (a >= USER_SPACE_END) return -1;
         uint32_t page = a & ~(PAGE_SIZE - 1U);
         if (page != checked_page) {
-            if (!sys_user_page_ok(page, 0)) return -1;
+            if (!sys_user_page_ensure(page, 0)) return -1;
             checked_page = page;
         }
         char c = *(const volatile char *)a;
@@ -1032,9 +1052,12 @@ uint32_t syscall_handler(struct irq_frame *frame) {
  * exception that kills the process while the lock is held would leak
  * IF=0 and a stale depth system-wide. User pointers are therefore
  * copied/validated BEFORE fs_lock_enter and results copied back AFTER
- * fs_lock_leave; inside the lock only kernel memory is dereferenced
- * (sys_user_buffer_ok is a pure page-table walk and may run either
- * side). */
+ * fs_lock_leave; inside the lock only kernel memory is dereferenced.
+ * sys_user_buffer_ok may run either side — it is interrupt-safe
+ * (pmm/paging take their own cli windows) — but prefer validating
+ * before fs_lock_enter: a permitted-but-unmapped page now triggers
+ * ring3_demand_map_page, which allocates and zeroes a page, and that
+ * work is cheaper outside the lock. */
 static uint32_t sys_fs_dispatch(uint32_t op, uint32_t a1, uint32_t a2,
                                 uint32_t a3) {
     struct user_mm *mm = ring3_current_mm();

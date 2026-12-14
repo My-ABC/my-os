@@ -4,8 +4,10 @@
 #include <stdbool.h>
 
 int main() {
-    static char line[64]; /* .bss: stack pages are demand-mapped and
-                           * fail IO_READ's mapped-page buffer check */
+    static char line[64]; /* .bss: keeps the buffer off the demand-mapped
+                           * stack (zero-init, no dependence on stack depth;
+                           * syscall buffers on permitted-but-unmapped stack
+                           * pages are demand-mapped by the kernel anyway) */
     while (true) { // 初始化游戏循环
         srand(time(NULL)); // 设置种子为当前时间
         int number = rand() % 100 + 1; // 生成随机数（1-100）

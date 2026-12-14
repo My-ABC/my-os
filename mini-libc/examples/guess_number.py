@@ -3,8 +3,10 @@
 # 用法：make blibc-game IN=mini-libc/examples/guess_number.py \
 #           OUT=build/guess.elf
 #
-# line 必须是模块级 static 数组：栈页按需映射，IO_READ 的
-# 已映射页缓冲区检查会拒绝栈上数组（见 guess_number.c 注释）。
+# 注：栈上数组现在也能做 syscall 缓冲——内核 sys_user_buffer_ok
+# 对许可范围内的未映射页会走与页错误相同的 demand-map（ring3_
+# demand_map_page）。这里仍用模块级 static：零初始化且不依赖
+# 栈深，行为与 guess_number.c 的 .bss 缓冲一致。
 
 import t, c
 import stdio   # type: ignore  （无 .py/.pyi，extern vararg 声明）
