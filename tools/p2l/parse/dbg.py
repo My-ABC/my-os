@@ -78,21 +78,26 @@ class DebugInfo:
                 ops['name'] = name
             t = self._di('DIDerivedType', ops)
         elif isinstance(ty, ir.ArrayType):
-            # [N x T] -> DW_TAG_array_type + DISubrange
+            # [N x T] -> DW_TAG_array_type + DISubrange；
+            # 注解名经 DW_TAG_typedef 包一层，gdb ptype 才显示
+            # t.CArrayN[...] 而非展开的 int [N]
             try:
                 from parse import expr as _expr
                 esize = _expr._type_size(ty.element)
             except Exception:
                 esize = 0
-            ops = {
+            arr = self._di('DICompositeType', {
                 'tag': ir.DIToken('DW_TAG_array_type'),
                 'baseType': self.di_type(ty.element, sign),
                 'size': esize * ty.count,
                 'elements': [self._di('DISubrange', {
-                    'count': ty.count})]}
+                    'count': ty.count})]})
             if name:
-                ops['name'] = name
-            t = self._di('DICompositeType', ops)
+                t = self._di('DIDerivedType', {
+                    'tag': ir.DIToken('DW_TAG_typedef'),
+                    'name': name, 'baseType': arr})
+            else:
+                t = arr
         elif isinstance(ty, ir.VoidType):
             t = self._di('DIBasicType', {'name': name or 'void', 'size': 0})
         else:

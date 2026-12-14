@@ -9,6 +9,9 @@ vslot: t.CPtr              # void* 全局槽
 priv_count: c.Static[t.CInt32] = 0   # internal linkage：不导出
 pub_count: c.Extern[t.CInt32] = 100  # 显式 external（同默认）
 vreg: t.CInt32 | c.Volatile = 0      # volatile：每次访存不优化
+kmax: c.Const[t.CInt32] = 42         # const：模块级 -> .rodata
+kmask: t.CInt32 | c.Const = 0xFF     # | 链内裸写法等价
+ktab: c.Const[t.CArrayN[t.CInt32, 3]] = [5, 6, 7]  # const 数组 -> .rodata
 gtab: t.CArrayN[t.CInt32, 10] = [7]  # 全局数组：补零初始化
 
 def abs_val(v: t.CInt32) -> t.CInt32:
@@ -215,6 +218,16 @@ def main() -> t.CInt32:
     gtab[4] = 50
     stdio.printf("gtab %d %d %d\n", gtab[0], gtab[4], gtab[9])  # 7 50 0
 
+    # 二维数组、行衰变、指针到数组、t.CArray 形参
+    mat: t.CArrayN[t.CArrayN[t.CInt32, 2], 2] = [[1, 2], [3, 4]]
+    rowp: t.CPtr[t.CArrayN[t.CInt32, 2]] = mat        # int(*)[2]
+    rip: t.CPtr[t.CInt32] = rowp                    # 指针互转 bitcast
+    mp: t.CPtr[t.CInt32] = mat[1]                    # 行衰变 -> int*
+    stdio.printf("mat %d %d %d %d %d %d\n",
+                 mat[0][1], mat[1][0], mat[1][1],
+                 rip[0] + rip[1] + mp[1], mat_sum(mat),
+                 mat[0][0] + mat[1][1])              # 2 3 4 7 10 5
+
     # 递归 fib：输入 1..10
     fib_n: t.CInt32
     while True:
@@ -232,11 +245,21 @@ def main() -> t.CInt32:
     pub_count += 1
     vreg += 1
     stdio.printf("priv=%d pub=%d vreg=%d\n", priv_count, pub_count, vreg)
+    stdio.printf("const %d %d %d %d\n", kmax, kmask, ktab[0], ktab[2])  # 42 255 5 7
 
     return 0
 
 def arr_first_sum(a: t.CArrayN[t.CInt32, 4]) -> t.CInt32:
     # 数组形参按 C 规则衰变为 int*：a[i] 即指针下标
+    s: t.CInt32 = 0
+    i: t.CInt32 = 0
+    while i < 4:
+        s += a[i]
+        i += 1
+    return s
+
+def mat_sum(a: t.CArray[t.CInt32]) -> t.CInt32:
+    # t.CArray[T] 形参 = T*（对标 C 的 int a[] decay）
     s: t.CInt32 = 0
     i: t.CInt32 = 0
     while i < 4:
