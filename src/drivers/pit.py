@@ -5,6 +5,13 @@ import io  # 外部模块：inb/outb 不存在 io.py，剥前缀走 vararg exter
 # include/drivers/pit.pyi 提供（同名 .pyi+.py 合并：宏单一事实源
 # 在存根，.py 不再重复定义）
 
+if t.TYPE_CHECKING:
+    # 同名 .pyi 的 c.Define 宏（合并供 p2l 使用）；
+    # 此处仅为 Pylance 补声明，p2l 转译期跳过本块。
+    PIT_CHANNEL0: c.Define
+    PIT_COMMAND: c.Define
+    PIT_BASE_FREQ: c.Define
+
 # static volatile uint32_t ticks = 0：internal linkage + volatile 访存
 ticks: c.Static[c.Volatile[t.CUInt32]] = 0
 

@@ -65,8 +65,9 @@ class StorageAndShellContractTests(unittest.TestCase):
         self.assertIn("disk_path_contains_current(path)", body)
 
     def test_ata_uses_lba28_primary_master_and_sector_io(self):
-        text = source("src/drivers/ata.c")
-        for fragment in ("ATA_REG_HDDEVSEL", "0xE0U", "ATA_CMD_IDENTIFY",
+        # ata.c 已迁移 p2l -> src/drivers/ata.py（旧 C 存档于 oldc.tar.gz）
+        text = source("src/drivers/ata.py")
+        for fragment in ("ATA_REG_HDDEVSEL", "0xE0", "ATA_CMD_IDENTIFY",
                          "ATA_CMD_READ_SECTORS", "ATA_CMD_WRITE_SECTORS",
                          "inw(ATA_REG_DATA)", "outw(ATA_REG_DATA"):
             with self.subTest(fragment=fragment):

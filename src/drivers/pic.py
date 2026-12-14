@@ -4,6 +4,15 @@ import io  # 外部模块：inb/outb 不存在 io.py，剥前缀走 vararg exter
 # PIC1_COMMAND/PIC1_DATA/PIC2_COMMAND/PIC2_DATA/PIC_EOI 由
 # include/drivers/pic.pyi 提供（同名 .pyi+.py 合并）
 
+if t.TYPE_CHECKING:
+    # 同名 .pyi 的 c.Define 宏（合并供 p2l 使用）；
+    # 此处仅为 Pylance 补声明，p2l 转译期跳过本块。
+    PIC1_COMMAND: c.Define
+    PIC1_DATA: c.Define
+    PIC2_COMMAND: c.Define
+    PIC2_DATA: c.Define
+    PIC_EOI: c.Define
+
 
 def pic_remap() -> t.CVoid:
     mask1: t.CUInt8 = io.inb(PIC1_DATA)

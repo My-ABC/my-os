@@ -1,15 +1,26 @@
+import re
 import unittest
 
 from contract_support import function_body, source
 
 
+def py_function_body(text, name):
+    """Return one p2l .py function body (top-level def until next def)."""
+    m = re.search(r"^def " + re.escape(name) + r"\(.*?(?=^def |\Z)",
+                  text, re.MULTILINE | re.DOTALL)
+    if not m:
+        raise AssertionError("function definition not found: " + name)
+    return m.group(0)
+
+
 class DeviceContractTests(unittest.TestCase):
     def test_ata_lba28_requests_are_bounded(self):
-        text = source("src/drivers/ata.c")
+        # ata.c 已迁移 p2l -> src/drivers/ata.py（旧 C 存档于 oldc.tar.gz）
+        text = source("src/drivers/ata.py")
         for function_name in ("ata_read_sectors", "ata_write_sectors"):
-            body = function_body(text, function_name)
-            self.assertIn("0x10000000U", body)
-            self.assertIn("count > 0x10000000U - lba", body)
+            body = py_function_body(text, function_name)
+            self.assertIn("0x10000000", body)
+            self.assertIn("count > 0x10000000 - lba", body)
 
     def test_acpi_checksum_rejects_bad_tables(self):
         body = function_body(source("src/drivers/acpi.c"), "checksum_ok")
