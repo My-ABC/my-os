@@ -4,7 +4,7 @@ English | [中文](README-zh.md) | [Documentation](docs/en/)
 
 [![DeepWiki](https://deepwiki.com/badge?url=https%3A%2F%2Fdeepwiki.com%2FMy-ABC%2Fmy-os)](https://deepwiki.com/My-ABC/my-os)
 [![License](https://img.shields.io/badge/License-GPL--2.0-blue.svg)](LICENSE)
-[![Language](https://img.shields.io/badge/lang-C%20%2B%20Assembly-yellow.svg)]()
+[![Language](https://img.shields.io/badge/lang-C%20%2B%20Assembly%20%2B%20Python-yellow.svg)]()
 [![Arch](https://img.shields.io/badge/arch-x86%20%2832--bit%29-orange.svg)]()
 
 A small 32-bit x86 kernel: boots via Multiboot/GRUB, uses a GRUB-provided framebuffer console and COM1, and handles CPU exceptions and hardware IRQs.
@@ -44,6 +44,14 @@ A small 32-bit x86 kernel: boots via Multiboot/GRUB, uses a GRUB-provided frameb
   up to FAT32's 255 UTF-16 code-unit limit) and 8.3 aliases; current Shell
   buffers impose a lower path limit, and UTF-16LE names outside ASCII display
   as `?`
+- **p2l transpiler** — `tools/p2l/` translates a Python subset to LLVM IR 14
+  for `llc-14`. Kernel sources under `src/**/*.py` compile straight into
+  `myos.bin`, migrated mini-libc modules build into `libmyc.a`, and
+  `include/**/*.pyi` / `mini-libc/include/**/*.pyi` stubs mirror the `.h`
+  contracts (including `c.Define` macros merged into same-name `.py`).
+  Migrated so far: drivers `pic`/`pit`/`ata`, `isr_handlers`, `lib/string`,
+  and eight mini-libc modules (`errno`/`power`/`assert`/`ctype`/`console`/
+  `string`/`unistd`/`signal`) — see `docs/en/p2l/`
 
 ## Download
 
@@ -57,7 +65,9 @@ Requirements by target: kernel builds need `nasm` and an i686 toolchain; host
 tests need Python 3 and a host `cc`; QEMU runs and integration tests need
 `qemu-system-i386`; ISO targets additionally need `grub-pc-bin`, `xorriso`, and
 `grub-common`. The `make test-qemu-highmem` target also requires those GRUB/ISO
-tools to create its temporary test image.
+tools to create its temporary test image. The `p2l*`/`blibc-game` targets
+additionally need Python 3 and `llc-14` (LLVM 14); `p2l-host` also needs
+`gcc-multilib`.
 
 ```bash
 make build          # -> myos.bin
@@ -71,6 +81,10 @@ make iso            # gen iso file
 make test           # run host-side tests for kernel routines
 make test-qemu      # build and run the bounded headless QEMU integration suite
 make test-qemu-highmem  # QEMU -m 6G: allocate/map/test/free a page above 4 GiB
+make p2l IN=x.py OUT=x.ll    # Python subset -> LLVM IR
+make p2l-exe IN=x.py         # -> ELF linked against libmyc.a (MyOS syscall ABI)
+make blibc-game IN=x.py      # -> user-space game/example ELF (mini-libc .pyi stubs)
+make p2l-host IN=x.py        # -> host binary via gcc -m32 + glibc (testing only)
 make disk           # create disk.img (64 MB FAT32): /boot/{kernel,shell3.elf} + /home user ELFs
 make run            # build the ISO + disk image and boot with the disk attached
 make run-disk       # create disk.img if needed and boot -kernel with it attached
@@ -220,6 +234,8 @@ src/drivers/      ATA, console, keyboard, timer, RTC, and display drivers
 src/fs/           FAT32 filesystem
 src/lib/          freestanding C library routines
 include/          headers grouped to mirror src/ subsystems
+                  (plus .pyi stubs consumed by the p2l transpiler)
+tools/p2l/        Python-subset -> LLVM IR transpiler (see docs/en/p2l/)
 docs/             bilingual architecture docs and references (en/ + zh/)
 scripts/          CI/CD files
 linker.ld         1 MB load address and section layout

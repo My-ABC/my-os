@@ -8,13 +8,48 @@ directly, skipping the C layer entirely.
 ## Usage
 
 ```bash
-make p2l IN=tools/p2l/example/test.py OUT=build/test.ll   # .py -> .ll
-make p2l-exe IN=tools/p2l/example/test.py OUT=build/test.elf  # -> linked ELF
+make p2l IN=x.py OUT=x.ll          # .py -> .ll
+make p2l-exe IN=x.py OUT=x.elf     # -> ELF linked against libmyc.a (_start, MyOS ABI)
+make blibc-game IN=x.py OUT=x.elf  # same + --include mini-libc/include (.pyi stubs)
+make p2l-host IN=x.py OUT=x        # -> host binary via gcc -m32 -no-pie + glibc
 ```
 
-`p2l-exe` runs the full pipeline: p2l → `llc-14` → `ld -m elf_i386`
-linked against `build/libmyc.a` with entry `_start` (crt0 calls `main`).
-Without `OUT`, the IR goes to stdout / the ELF goes to `build/p2l.elf`.
+`p2l-exe`/`blibc-game` run the full pipeline: p2l → `llc-14` →
+`ld -m elf_i386 -nostdlib -e _start` linked against `build/libmyc.a`
+(crt0 calls `main`). Without `OUT`, the ELF goes to `build/p2l.elf` /
+`build/<stem>.elf`. `blibc-game` adds `--include mini-libc/include` so
+mini-libc `.pyi` stubs give typed extern declarations for user-space
+games (e.g. `mini-libc/examples/guess_number.py`).
+
+`p2l-host` links against the host glibc instead of libmyc.a — the only
+way to actually *run* p2l output on Linux, since the `int 0x80` MyOS
+ABI does not exist there. Needs `gcc-multilib`.
+
+`P2L_DEBUG=-g` emits DWARF v4 (statement-level lines; `break file.py:N`
+works in gdb, including for p2l objects inside `myos.bin`).
+
+## Integration
+
+- **Kernel**: `src/**/*.py` compiles into `myos.bin` through the normal
+  kernel build (`--root src --include include`); the `.py` pattern rule
+  precedes `.c`, so same-name pairs pick p2l. `include/**/*.pyi` stubs
+  mirror the `.h` contracts.
+- **mini-libc**: migrated `.py` files build into `libmyc.a`
+  (`--root mini-libc/src --include mini-libc/include`). Migrated `.c`
+  originals live in `oldc.tar.gz` under `oldc/<orig path>`; their `.h`
+  stay in place while C consumers remain.
+- **`.pyi` stubs**: give real signatures for `from`-imported names and
+  act as the export contract paired with a same-name `.py`. A same-name
+  `.pyi`'s `c.Define` macros merge into the `.py` compile (stub first,
+  `.py` wins) — macros live once in the stub. `.pyi`/`.h` macro values
+  must be kept in sync by hand. Use `if t.TYPE_CHECKING:` blocks in
+  `.py` files to declare merged macros for Pylance (p2l skips the block).
+- **External modules**: `import stdio`-style modules with no `.py`/`.pyi`
+  strip the prefix and emit vararg extern declarations — the escape
+  hatch until a module migrates.
+
+The authoritative language reference is `tools/p2l/tips.md`; the
+regression corpus is `tools/p2l/example/test.py`.
 
 ## Sub-syntax
 
@@ -49,7 +84,11 @@ pre-takeover screen snapshot on exit (fullscreen apps; see mini-libc
 ## Layout
 
 - `tools/p2l/main.py` — CLI entry (argparse)
+- `tools/p2l/build.py` — import-closure multi-module build → ELF
 - `tools/p2l/generator.py` — `GeneratorLLVM(ast.NodeVisitor)` scaffold
-- `tools/p2l/parse/` — per-node generators (`expr.py`, `ctype.py`, ...)
+- `tools/p2l/parse/` — per-node generators (`expr`, `assign`, `declare`,
+  `functiondef`, `for_`, `while_`, `match_`, `import_`/`importfrom`,
+  `litmark`, `ctype`, `dbg`, …)
 - `tools/p2l/include/` — sub-syntax specs (`t.py`, `c.py`)
+- `tools/p2l/tips.md` — authoritative language reference
 - `tools/p2l/writer.py` — indented output writer (kept as a utility)

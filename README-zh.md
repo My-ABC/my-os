@@ -3,7 +3,7 @@
 # MyOS
 
 [![License](https://img.shields.io/badge/License-GPL--2.0-blue.svg)](LICENSE)
-[![Language](https://img.shields.io/badge/lang-C%20%2B%20Assembly-yellow.svg)]()
+[![Language](https://img.shields.io/badge/lang-C%20%2B%20Assembly%20%2B%20Python-yellow.svg)]()
 [![Arch](https://img.shields.io/badge/arch-x86%20%2832--bit%29-orange.svg)]()
 
 一个 32 位 x86 内核：通过 Multiboot/GRUB 启动，使用 GRUB 提供的 framebuffer 控制台和 COM1 串口，处理 CPU 异常与硬件中断。
@@ -39,6 +39,13 @@
 - **FAT32** — 支持文件和目录操作、ASCII 长文件名（LFN，遵循 FAT32 的
   255 个 UTF-16 代码单元上限）及 8.3 短别名；Shell 路径缓冲区会进一步限制
   可输入长度；非 ASCII 的 UTF-16LE 字符显示为 `?`
+- **p2l 转译器** — `tools/p2l/` 把一个 Python 子集转译为 LLVM IR 14 供
+  `llc-14` 使用。`src/**/*.py` 内核源码直接编进 `myos.bin`，已迁移的
+  mini-libc 模块编进 `libmyc.a`，`include/**/*.pyi` 与
+  `mini-libc/include/**/*.pyi` 存根镜像 `.h` 契约（含并入同名 `.py` 的
+  `c.Define` 宏）。目前已迁移：驱动 `pic`/`pit`/`ata`、`isr_handlers`、
+  `lib/string` 及八个 mini-libc 模块（`errno`/`power`/`assert`/`ctype`/
+  `console`/`string`/`unistd`/`signal`）——详见 `docs/zh/p2l/`
 
 ## 下载
 
@@ -54,6 +61,8 @@
 各目标依赖：构建内核需要 `nasm` 和 i686 工具链；宿主机测试需要 Python 3 和宿主机 `cc`；
 QEMU 运行及集成测试需要 `qemu-system-i386`；ISO 目标还需要 `grub-pc-bin`、`xorriso`
 和 `grub-common`。`make test-qemu-highmem` 也需要这些 GRUB/ISO 工具来生成临时测试镜像。
+`p2l*`/`blibc-game` 目标还需要 Python 3 和 `llc-14`（LLVM 14）；
+`p2l-host` 另需 `gcc-multilib`。
 
 ```bash
 make build          # -> myos.bin
@@ -67,6 +76,10 @@ make iso            # 生成iso文件
 make test           # 运行内核例程的宿主机测试
 make test-qemu      # 构建内核并运行有时限的无头 QEMU 集成测试
 make test-qemu-highmem  # QEMU -m 6G：分配、映射、读写并释放 4 GiB 以上的物理页
+make p2l IN=x.py OUT=x.ll    # Python 子集 -> LLVM IR
+make p2l-exe IN=x.py         # -> 链接 libmyc.a 的 ELF（MyOS 系统调用 ABI）
+make blibc-game IN=x.py      # -> 用户态游戏/示例 ELF（mini-libc .pyi 存根）
+make p2l-host IN=x.py        # -> 经 gcc -m32 + glibc 的宿主机可执行（仅测试用）
 make disk           # 创建 64 MB FAT32 格式的 disk.img：/boot/{kernel,shell3.elf} + /home 用户 ELF
 make run            # 构建 ISO + 磁盘镜像并挂载磁盘启动
 make run-disk       # 若需要则创建 disk.img，再通过 -kernel 启动并连接磁盘
@@ -193,6 +206,8 @@ src/drivers/      ATA、控制台、键盘、定时器、RTC 和显示驱动
 src/fs/           FAT32 文件系统
 src/lib/          freestanding C 标准库函数
 include/          按 src/ 子系统对应分类的头文件
+                  （另含供 p2l 转译器消费的 .pyi 存根）
+tools/p2l/        Python 子集 -> LLVM IR 转译器（见 docs/zh/p2l/）
 docs/             中英双语架构文档与参考（en/ + zh/）
 scripts/          CI/CD 文件
 linker.ld         1MB 加载地址与段布局

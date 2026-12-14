@@ -7,13 +7,45 @@ p2l 把一个 Python 子集转译成 LLVM IR（LLVM 14 语法，用 `llc-14` 汇
 ## 用法
 
 ```bash
-make p2l IN=tools/p2l/example/test.py OUT=build/test.ll      # .py -> .ll
-make p2l-exe IN=tools/p2l/example/test.py OUT=build/test.elf # -> 链接 ELF
+make p2l IN=x.py OUT=x.ll          # .py -> .ll
+make p2l-exe IN=x.py OUT=x.elf     # -> 链接 libmyc.a 的 ELF（_start，MyOS ABI）
+make blibc-game IN=x.py OUT=x.elf  # 同上 + --include mini-libc/include（.pyi 存根）
+make p2l-host IN=x.py OUT=x        # -> 经 gcc -m32 -no-pie + glibc 的宿主机可执行
 ```
 
-`p2l-exe` 跑完整流水线：p2l → `llc-14` → `ld -m elf_i386`，
-链接 `build/libmyc.a`，入口 `_start`（crt0 调 `main`）。
-不传 `OUT` 时 IR 输出到 stdout / ELF 输出到 `build/p2l.elf`。
+`p2l-exe`/`blibc-game` 跑完整流水线：p2l → `llc-14` →
+`ld -m elf_i386 -nostdlib -e _start`，链接 `build/libmyc.a`
+（crt0 调 `main`）。不传 `OUT` 时 ELF 输出到 `build/p2l.elf` /
+`build/<文件名>.elf`。`blibc-game` 额外加 `--include mini-libc/include`，
+让 mini-libc `.pyi` 存根为用户态游戏提供类型化 extern 声明
+（如 `mini-libc/examples/guess_number.py`）。
+
+`p2l-host` 改为链接宿主机 glibc 而非 libmyc.a——这是让 p2l 产物
+真正能在 Linux 上运行的唯一途径（`int 0x80` 的 MyOS ABI 在宿主机
+不存在）。需要 `gcc-multilib`。
+
+`P2L_DEBUG=-g` 生成 DWARF v4（语句级行号；gdb 里 `break file.py:N`
+可用，包括编进 `myos.bin` 的 p2l 目标文件）。
+
+## 集成
+
+- **内核**：`src/**/*.py` 经正常内核构建编进 `myos.bin`
+  （`--root src --include include`）；`.py` 模式规则排在 `.c`
+  之前，同名并存时选 p2l。`include/**/*.pyi` 存根镜像 `.h` 契约。
+- **mini-libc**：已迁移的 `.py` 编进 `libmyc.a`
+  （`--root mini-libc/src --include mini-libc/include`）。已迁移
+  `.c` 原件存档在 `oldc.tar.gz` 的 `oldc/<原路径>` 下；其 `.h`
+  在仍有 C 消费者时保留原位。
+- **`.pyi` 存根**：为 `from` 导入的名字提供真实签名，并作为与同名
+  `.py` 配对时的导出契约。同名 `.pyi` 的 `c.Define` 宏会并入 `.py`
+  编译（存根先载、`.py` 优先）——宏只在存根里写一份。`.pyi`/`.h`
+  的宏值需人工保持同步。在 `.py` 里用 `if t.TYPE_CHECKING:` 块
+  声明合并宏供 Pylance 识别（p2l 转译期跳过该块）。
+- **外部模块**：没有 `.py`/`.pyi` 的 `import stdio` 这类模块会剥前缀
+  并生成 vararg extern 声明——模块迁移完成前的逃生通道。
+
+权威语言参考是 `tools/p2l/tips.md`；回归语料是
+`tools/p2l/example/test.py`。
 
 ## 子语法
 
@@ -47,7 +79,11 @@ IR 没有 `#include`——未知被调函数自动声明为
 ## 目录结构
 
 - `tools/p2l/main.py` — CLI 入口（argparse）
+- `tools/p2l/build.py` — 按导入闭包的多模块构建 → ELF
 - `tools/p2l/generator.py` — `GeneratorLLVM(ast.NodeVisitor)` 脚手架
-- `tools/p2l/parse/` — 按节点类型拆分的生成器（`expr.py`、`ctype.py` 等）
+- `tools/p2l/parse/` — 按节点类型拆分的生成器（`expr`、`assign`、
+  `declare`、`functiondef`、`for_`、`while_`、`match_`、
+  `import_`/`importfrom`、`litmark`、`ctype`、`dbg` 等）
 - `tools/p2l/include/` — 子语法规格（`t.py`、`c.py`）
+- `tools/p2l/tips.md` — 权威语言参考
 - `tools/p2l/writer.py` — 缩进输出写入器（保留为工具库）
