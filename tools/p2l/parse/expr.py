@@ -413,11 +413,14 @@ def _boolop(node: ast.BoolOp, gen: 'GeneratorLLVM') -> ir.Value:
             b.cbranch(cond, eval_bb, merge_bb)
             b.position_at_end(eval_bb)
             v = emit(val_expr, gen)
+            # 嵌套 and/or 会留下自己的 merge 块：phi 前驱必须是
+            # emit 后的实际块，而非 eval_bb
+            pred_bb = b.block
             b.branch(merge_bb)
             b.position_at_end(merge_bb)
             phi = b.phi(v.type, '')
             phi.add_incoming(_bool_const(v.type, False), false_src)
-            phi.add_incoming(v, eval_bb)
+            phi.add_incoming(v, pred_bb)
         else:
             # 真 -> 汇合，贡献 True；假 -> 求值下一个操作数
             true_bb = fn.append_basic_block('bool.true')
@@ -428,11 +431,12 @@ def _boolop(node: ast.BoolOp, gen: 'GeneratorLLVM') -> ir.Value:
             b.branch(merge_bb)
             b.position_at_end(eval_bb)
             v = emit(val_expr, gen)
+            pred_bb = b.block
             b.branch(merge_bb)
             b.position_at_end(merge_bb)
             phi = b.phi(v.type, '')
             phi.add_incoming(_bool_const(v.type, True), true_bb)
-            phi.add_incoming(v, eval_bb)
+            phi.add_incoming(v, pred_bb)
         acc = phi
     gen.mark(acc, True)
     return acc

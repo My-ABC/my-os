@@ -88,6 +88,23 @@ SCALARS = {
 }
 
 
+def int_literal(node: ast.expr):
+    # c.Define 允许的值：整数字面量（含一元 +/- 符号）；
+    # 不含宏引用/二元表达式（求值顺序问题，见 tips.md）。
+    # 返回 int 或 None。
+    if isinstance(node, ast.Constant) \
+            and isinstance(node.value, int) \
+            and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.UnaryOp) \
+            and isinstance(node.op, (ast.UAdd, ast.USub)):
+        v = int_literal(node.operand)
+        if v is None:
+            return None
+        return v if isinstance(node.op, ast.UAdd) else -v
+    return None
+
+
 def _count_const(n: ast.expr, gen) -> int:
     # t.CArrayN[T, N] 的 N：整数字面量 / c.Define 宏 / 常量表达式
     if (isinstance(n, ast.Constant) and isinstance(n.value, int)

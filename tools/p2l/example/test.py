@@ -41,7 +41,7 @@ def main() -> t.CInt32:
     y: t.CInt32
 
     ptr: t.CInt32 | t.CPtr = c.getadr(x)
-    ptr[0] = 10 # 同等于 c.getval(ptr) = 10
+    ptr[0] = 10 # 解引用写：等价 *ptr = 10（c.getval 只能读）
 
     stdio.printf("Input x, y: \n")
     stdio.scanf("%d %d", c.byref(x), c.byref(y))
@@ -247,6 +247,19 @@ def main() -> t.CInt32:
     stdio.printf("priv=%d pub=%d vreg=%d\n", priv_count, pub_count, vreg)
     stdio.printf("const %d %d %d %d\n", kmax, kmask, ktab[0], ktab[2])  # 42 255 5 7
 
+    # 嵌套 and/or 短路（外层 or 右操作数含 and）：曾生成
+    # phi 前驱错误的非法 IR，回归覆盖
+    bc: t.CInt32 = bool_combo(1, 0, -1, 2) + bool_combo(0, 0, 1, 1) \
+        + bool_combo(-1, -2, -3, -4)
+    stdio.printf("boolcombo %d\n", bc)      # 0+1+0 = 1
+
+    return 0
+
+
+def bool_combo(a: t.CInt32, b: t.CInt32,
+               c_: t.CInt32, d: t.CInt32) -> t.CInt32:
+    if (a > 0 and b > 0) or (c_ > 0 and d > 0):
+        return 1
     return 0
 
 def arr_first_sum(a: t.CArrayN[t.CInt32, 4]) -> t.CInt32:

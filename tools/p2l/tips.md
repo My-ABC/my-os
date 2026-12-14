@@ -94,10 +94,20 @@ from helpers import add as plus    # as 别名
   函数/全局不合并：`.py` 是自身定义的唯一权威。
   合并的宏与 `.py` 自带 `c.Define` 一样**只收整型字面量**——
   `X: c.Define = A + 1` 这类表达式/宏引用在 `.py`/`.pyi`/导入
-  三处都明确报错（`c.Define requires int constant`），需写字面量。
+  三处都明确报错（`c.Define requires int constant`），需写字面量；
+  但允许一元符号 `X: c.Define = -1`（SIG_ERR 这类负值常用）。
 - **`.pyi` 与 `.h` 宏需人工同步**：`.pyi` 是 p2l 消费者看到的契约，
   `.h` 是 C 消费者看到的契约——同一 `#define`/`c.Define` 两处
   必须同值，改一处忘改另一处会造成 p2l/C 行为分歧（无编译期检查）
+- **Pylance 看不到合并的宏**：`.py` 函数体里使用同名 `.pyi` 的
+  `c.Define` 名字时，编辑器报未定义。惯例是在 `.py` 顶部加
+  `if t.TYPE_CHECKING:` 块做注解式声明（`NAME: c.Define`，不带
+  值）——Pylance 视 TYPE_CHECKING 为真所以认得，p2l 转译期整体
+  跳过不产生 IR，宏值仍由合并提供（见 pit.py/pic.py/ata.py/
+  signal.py）
+- **Python 关键字不能做函数名**：C 的 `raise()`/`import()` 等
+  无法用 `def` 表达（ast.parse 直接失败），需要留 C 桩
+  （先例：mini-libc/src/signal_raise.c）
 
 ```python
 # include/drivers/pit.pyi —— 对标原 pit.h（实现在 src/drivers/pit.py）
@@ -278,8 +288,9 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
 - 模块级初始化必须是常量；**数组名/字符串等变量值不能作模块级
   初始化**（`Q = arr`、`P = "hi"` 均不支持，builder 缺失）——
   改在函数内赋值
-- `c.Define` 只能用于模块级整型常量：不能放表达式、不能在函数内
-  使用或赋值；适合做常量配置（版本号、缓冲区大小等）
+- `c.Define` 只能用于模块级整型常量：不能放表达式（宏引用/二元
+  运算）、不能在函数内使用或赋值；适合做常量配置（版本号、
+  缓冲区大小等）。值允许带一元 `+`/`-` 符号的整数字面量。
 
 ### 函数
 
@@ -349,7 +360,7 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 ```python
 c.byref(x)    # 取地址，仅限函数调用实参位置 -> &x（给 scanf 这类传指针）
 c.getadr(x)   # 取地址，任意表达式位置 -> &x（可赋给指针变量、参与运算）
-c.getval(p)   # 解引用 -> *p
+c.getval(p)   # 解引用读 -> *p（只能读；写请用 p[0] = v）
 c.cast[T](x)  # 显式转换 -> (T)x；T 用 t.CXxx | t.CPtr 链，
               # 结果符号取目标类型（(uint8_t)x 后比较走无符号）
 c.left_add(x)   # ++x：前缀自增，返回新值；x 为任意 lvalue

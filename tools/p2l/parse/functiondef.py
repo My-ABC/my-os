@@ -178,7 +178,12 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     # ret 必须落在当前块（if/while 的汇合块可能不是 entry）；
     # entry 在分支后必然已终止，检查它会漏发 ret 产生非法 IR。
     if not gen.builder.block.is_terminated:
-        gen.builder.ret(None if gen.ret_void else ir.Constant(gen.ret_ty, 0))
+        # 隐式 return 0：指针返回 null（Constant(ptr,0) 会打印成
+        # 非法的 `ret i8* 0`），与 return_.py 的裸 return 同规则
+        default = ir.Constant(gen.ret_ty, None) \
+            if isinstance(gen.ret_ty, ir.PointerType) \
+            else ir.Constant(gen.ret_ty, 0)
+        gen.builder.ret(None if gen.ret_void else default)
     if gen.debug:
         gen._dbg.leave_subprogram()
     return gen

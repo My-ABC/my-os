@@ -153,12 +153,11 @@ def merge_self_stub(gen: 'GeneratorLLVM') -> None:
             if isinstance(stmt, ast.AnnAssign) \
                     and isinstance(stmt.target, ast.Name) \
                     and _is_define(stmt):
-                v = stmt.value
-                if not (isinstance(v, ast.Constant)
-                        and isinstance(v.value, int)):
+                v = ctype.int_literal(stmt.value)
+                if v is None:
                     raise ValueError(
                         f'{real}: c.Define requires int constant')
-                gen.macros[stmt.target.id] = v.value
+                gen.macros[stmt.target.id] = v
         return   # 只用解析顺序里第一个命中的存根
 
 
@@ -526,12 +525,11 @@ def _bind_global(name: str, local: str, node: ast.AnnAssign,
 
 def _bind_define(name: str, local: str, node: ast.AnnAssign,
                  gen: 'GeneratorLLVM', mod: str) -> None:
-    v = node.value
-    if not (isinstance(v, ast.Constant)
-            and isinstance(v.value, int)):
+    v = ctype.int_literal(node.value)
+    if v is None:
         raise ValueError(
             f"cannot import '{name}' from '{mod}': "
             f'c.Define requires int constant')
-    if local in gen.macros and gen.macros[local] != v.value:
+    if local in gen.macros and gen.macros[local] != v:
         _warn(f"macro '{local}' redefined by import from '{mod}'")
-    gen.macros[local] = v.value
+    gen.macros[local] = v
