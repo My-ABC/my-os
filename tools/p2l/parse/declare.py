@@ -9,9 +9,79 @@ if TYPE_CHECKING:
     from generator import GeneratorLLVM
 
 
+def _elem_const(e, ty: ir.Type, gen):
+    # 数组初始化元素 -> ir.Constant；e=None 表示补零元素
+    if isinstance(ty, ir.ArrayType):
+        if e is None:
+            return ir.Constant(ty, None)   # zeroinitializer
+        return _array_init(e, ty, gen)
+    if e is None or (isinstance(e, ast.Constant) and e.value is None):
+        # NULL / 缺省：指针 -> null，整数 -> 0，浮点 -> 0.0
+        if isinstance(ty, ir.PointerType):
+            return ir.Constant(ty, None)
+        if isinstance(ty, ir.IntType):
+            return ir.Constant(ty, 0)
+        if isinstance(ty, (ir.FloatType, ir.DoubleType)):
+            return ir.Constant(ty, 0.0)
+        raise ValueError('cannot zero-init element of type %s' % ty)
+    if isinstance(e, ast.UnaryOp) \
+            and isinstance(e.op, (ast.USub, ast.UAdd)):
+        v = _elem_const(e.operand, ty, gen)
+        if isinstance(e.op, ast.UAdd):
+            return v
+        if isinstance(ty, ir.IntType):
+            return ir.Constant(ty, -v.constant)
+        if isinstance(ty, (ir.FloatType, ir.DoubleType)):
+            return ir.Constant(ty, -float(v.constant))
+        raise ValueError('bad unary op in array init')
+    if isinstance(e, ast.Name) and gen is not None and e.id in gen.macros:
+        e = ast.Constant(value=gen.macros[e.id])
+    if isinstance(e, ast.Constant):
+        v = e.value
+        if isinstance(v, bool) or (isinstance(v, int)
+                                   and not isinstance(v, str)):
+            if isinstance(ty, ir.IntType):
+                return ir.Constant(ty, v)
+            if isinstance(ty, (ir.FloatType, ir.DoubleType)):
+                return ir.Constant(ty, float(v))
+        elif isinstance(v, float):
+            if isinstance(ty, (ir.FloatType, ir.DoubleType)):
+                return ir.Constant(ty, v)
+            if isinstance(ty, ir.IntType):
+                return ir.Constant(ty, int(v))
+        elif isinstance(v, str) and getattr(e, '_p2l_char', False) \
+                and len(v) == 1:
+            if isinstance(ty, ir.IntType):
+                return ir.Constant(ty, ord(v))
+    raise ValueError(
+        'array init element must be a constant '
+        '(int/float/char/NULL/nested list); '
+        'pointer elements only accept NULL/0')
+
+
+def _array_init(value: ast.expr, ty: ir.Type,
+                gen) -> ir.Value:
+    # [e0, e1, ...] / (e0, ...) -> ArrayType 常量；不足补零
+    if not isinstance(ty, ir.ArrayType):
+        raise ValueError('array initializer needs an array type')
+    if not isinstance(value, (ast.List, ast.Tuple)):
+        raise ValueError(
+            'line %d: array init must be a list literal [..]'
+            % value.lineno)
+    if len(value.elts) > ty.count:
+        raise ValueError(
+            'line %d: array init has %d elements, type holds %d'
+            % (value.lineno, len(value.elts), ty.count))
+    vals = [_elem_const(e, ty.element, gen) for e in value.elts]
+    vals += [_elem_const(None, ty.element, gen)
+             for _ in range(ty.count - len(vals))]
+    return ir.Constant(ty, vals)
+
+
 def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     ann, quals = ctype.split_quals(node.annotation)
-    ty, sign = ctype.ir_type_sign(ann)
+    ty, sign = ctype.ir_type_sign(ann, gen)
+    is_arr = isinstance(ty, ir.ArrayType)
     if isinstance(ty, ir.VoidType):
         raise ValueError('line %d: void variable' % node.lineno)
     if not isinstance(node.target, ast.Name):
@@ -30,7 +100,10 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
                 f"bare assignment for the old type")
         gen.signs[-1][name] = sign
         if node.value is not None:
-            gen._store_name(name, expr.emit(node.value, gen))
+            if is_arr:
+                gen._store_name(name, _array_init(node.value, ty, gen))
+            else:
+                gen._store_name(name, expr.emit(node.value, gen))
         return gen
 
     # 内层作用域遮蔽外层同名变量：允许，但给 stderr 警告
@@ -47,23 +120,27 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             raise ValueError('line %d: unsupported type qualifier'
                              % node.lineno)
         # 模块级 -> LLVM global（初始化必须是常量）；
-        # 指针全局默认 null。c.Static[T] -> internal linkage
-        # （不导出，其它模块不可 import/限定访问）。
-        init = (ir.Constant(ty, None) if isinstance(ty, ir.PointerType)
+        # 指针/数组全局默认 null/zeroinitializer。c.Static[T]
+        # -> internal linkage（不导出，其它模块不可 import/限定访问）。
+        init = (ir.Constant(ty, None)
+                if isinstance(ty, (ir.PointerType, ir.ArrayType))
                 else ir.Constant(ty, 0))
         if node.value is not None:
-            v = expr.emit(node.value, gen)
-            if not isinstance(v, ir.Constant):
-                raise ValueError('module-level init must be constant')
-            if isinstance(ty, ir.PointerType):
-                # 指针全局只能由常量 0（NULL）初始化
-                if isinstance(v.type, ir.IntType) and v.constant == 0:
-                    init = ir.Constant(ty, None)
-                else:
-                    raise ValueError(
-                        'module-level pointer init must be constant 0')
+            if is_arr:
+                init = _array_init(node.value, ty, gen)
             else:
-                init = gen.coerce(v, ty)
+                v = expr.emit(node.value, gen)
+                if not isinstance(v, ir.Constant):
+                    raise ValueError('module-level init must be constant')
+                if isinstance(ty, ir.PointerType):
+                    # 指针全局只能由常量 0（NULL）初始化
+                    if isinstance(v.type, ir.IntType) and v.constant == 0:
+                        init = ir.Constant(ty, None)
+                    else:
+                        raise ValueError(
+                            'module-level pointer init must be constant 0')
+                else:
+                    init = gen.coerce(v, ty)
         g = ir.GlobalVariable(gen.module, ty, name)
         if gen.debug and gen._dbg is not None:
             gve = gen._dbg.global_expr(name)
@@ -108,5 +185,8 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         gen._dbg.declare_var(alloca, name, ty, sign, node.lineno,
                              ctype.type_label(node.annotation))
     if node.value is not None:
-        gen._store_name(name, expr.emit(node.value, gen))
+        if is_arr:
+            gen._store_name(name, _array_init(node.value, ty, gen))
+        else:
+            gen._store_name(name, expr.emit(node.value, gen))
     return gen

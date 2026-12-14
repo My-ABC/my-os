@@ -61,7 +61,13 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
         if node.id in gen.macros:
             return ir.Constant(I32, gen.macros[node.id])
         assert gen.builder is not None
-        v = gen.builder.load(gen._lookup(node.id))
+        ptr = gen._lookup(node.id)
+        pt = ptr.type.pointee
+        if isinstance(pt, ir.ArrayType):
+            # 数组名在表达式上下文衰变为首元素指针（C 语义）
+            v = gen.builder.bitcast(ptr, ir.PointerType(pt.element))
+        else:
+            v = gen.builder.load(ptr)
         # 指针变量登记的是被指向类型的符号，供 p[i]/getval 传播
         gen.mark(v, gen.name_sign(node.id))
         return v
@@ -78,7 +84,12 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
     if isinstance(node, ast.Subscript):
         ptr = gen.lvalue_ptr(node)
         assert gen.builder is not None
-        v = gen.builder.load(ptr)
+        pt = ptr.type.pointee
+        if isinstance(pt, ir.ArrayType):
+            # arr2d[i] / p[i]（p 为指针到数组）：行数组衰变为元素指针
+            v = gen.builder.bitcast(ptr, ir.PointerType(pt.element))
+        else:
+            v = gen.builder.load(ptr)
         gen.mark(v, gen.sign_of(ptr))
         return v
     if isinstance(node, ast.Attribute):
@@ -90,7 +101,12 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
             g = gen.qual_globals.get(path)
             if g is not None:
                 assert gen.builder is not None
-                v = gen.builder.load(g)
+                pt = g.type.pointee
+                if isinstance(pt, ir.ArrayType):
+                    v = gen.builder.bitcast(
+                        g, ir.PointerType(pt.element))
+                else:
+                    v = gen.builder.load(g)
                 gen.mark(v, gen.qual_signs.get(path, False))
                 return v
             pre = _mod_prefix(path, gen)
@@ -435,7 +451,7 @@ def _cast(ann: ast.expr, node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     # ptrtoint/inttoptr/bitcast、int<->float），结果符号取目标类型
     if node.keywords or len(node.args) != 1:
         raise ValueError('c.cast takes exactly one argument')
-    ty, sign = ctype.ir_type_sign(ann)
+    ty, sign = ctype.ir_type_sign(ann, gen)
     v = emit(node.args[0], gen)
     if isinstance(ty, ir.VoidType):
         return v        # (void)expr：只保留副作用，值由调用方丢弃

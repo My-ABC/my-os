@@ -9,6 +9,7 @@ vslot: t.CPtr              # void* 全局槽
 priv_count: c.Static[t.CInt32] = 0   # internal linkage：不导出
 pub_count: c.Extern[t.CInt32] = 100  # 显式 external（同默认）
 vreg: t.CInt32 | c.Volatile = 0      # volatile：每次访存不优化
+gtab: t.CArrayN[t.CInt32, 10] = [7]  # 全局数组：补零初始化
 
 def abs_val(v: t.CInt32) -> t.CInt32:
     if v < 0:
@@ -204,6 +205,16 @@ def main() -> t.CInt32:
     la: t.CUInt32 = ub >> 1                 # 逻辑右移 = 0x40000000
     stdio.printf("bitops bw=%d sa=%d la=%d\n", bw, sa, la)  # -17 -4 1073741824
 
+    # 数组：t.CArrayN[T,N] 局部/全局、衰变、指针算术、形参 decay
+    arr: t.CArrayN[t.CInt32, 4] = [1, 2, 3, 4]
+    arr[1] = 20
+    ap: t.CInt32 | t.CPtr = arr          # 数组名衰变为 int*
+    stdio.printf("arr %d %d %d %d\n",
+                 arr[0], arr[1], arr[3], ap[2])          # 1 20 4 3
+    stdio.printf("arrsum %d\n", arr_first_sum(arr))      # 28
+    gtab[4] = 50
+    stdio.printf("gtab %d %d %d\n", gtab[0], gtab[4], gtab[9])  # 7 50 0
+
     # 递归 fib：输入 1..10
     fib_n: t.CInt32
     while True:
@@ -223,6 +234,15 @@ def main() -> t.CInt32:
     stdio.printf("priv=%d pub=%d vreg=%d\n", priv_count, pub_count, vreg)
 
     return 0
+
+def arr_first_sum(a: t.CArrayN[t.CInt32, 4]) -> t.CInt32:
+    # 数组形参按 C 规则衰变为 int*：a[i] 即指针下标
+    s: t.CInt32 = 0
+    i: t.CInt32 = 0
+    while i < 4:
+        s += a[i]
+        i += 1
+    return s
 
 def sum_to(n: t.CInt32) -> t.CInt32:
     total: t.CInt32 = 0

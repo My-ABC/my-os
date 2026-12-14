@@ -77,6 +77,22 @@ class DebugInfo:
             if name:
                 ops['name'] = name
             t = self._di('DIDerivedType', ops)
+        elif isinstance(ty, ir.ArrayType):
+            # [N x T] -> DW_TAG_array_type + DISubrange
+            try:
+                from parse import expr as _expr
+                esize = _expr._type_size(ty.element)
+            except Exception:
+                esize = 0
+            ops = {
+                'tag': ir.DIToken('DW_TAG_array_type'),
+                'baseType': self.di_type(ty.element, sign),
+                'size': esize * ty.count,
+                'elements': [self._di('DISubrange', {
+                    'count': ty.count})]}
+            if name:
+                ops['name'] = name
+            t = self._di('DICompositeType', ops)
         elif isinstance(ty, ir.VoidType):
             t = self._di('DIBasicType', {'name': name or 'void', 'size': 0})
         else:
@@ -124,7 +140,7 @@ class DebugInfo:
                 continue
             try:
                 ann, quals = ctype.split_quals(stmt.annotation)
-                ty, sign = ctype.ir_type_sign(ann)
+                ty, sign = ctype.ir_type_sign(ann, self.gen)
                 label = ctype.type_label(stmt.annotation)
             except Exception:
                 continue   # 非法注解由 declare 正常报错，这里跳过

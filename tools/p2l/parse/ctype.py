@@ -91,9 +91,72 @@ SCALARS = {
 }
 
 
-def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
-    # t.CXxx | t.CPtr | ... -> (LLVM 类型, 无符号?)；指针取被指向
-    # 基类型的符号。数组暂不支持
+def _count_const(n: ast.expr, gen) -> int:
+    # t.CArrayN[T, N] 的 N：整数字面量 / c.Define 宏 / 常量表达式
+    if (isinstance(n, ast.Constant) and isinstance(n.value, int)
+            and not isinstance(n.value, bool)):
+        return n.value
+    if isinstance(n, ast.Name):
+        if gen is not None and n.id in gen.macros:
+            return gen.macros[n.id]
+        raise ValueError(f'array size {n.id!r}: use an integer '
+                         'literal or c.Define macro')
+    if isinstance(n, ast.UnaryOp):
+        v = _count_const(n.operand, gen)
+        if isinstance(n.op, ast.USub):
+            return -v
+        if isinstance(n.op, ast.UAdd):
+            return v
+        if isinstance(n.op, ast.Invert):
+            return ~v
+        raise ValueError('unsupported unary op in array size')
+    if isinstance(n, ast.BinOp):
+        l = _count_const(n.left, gen)
+        r = _count_const(n.right, gen)
+        if isinstance(n.op, ast.Add):
+            return l + r
+        if isinstance(n.op, ast.Sub):
+            return l - r
+        if isinstance(n.op, ast.Mult):
+            return l * r
+        if isinstance(n.op, ast.FloorDiv):
+            if r == 0:
+                raise ValueError('division by zero in array size')
+            return l // r
+        if isinstance(n.op, ast.Mod):
+            if r == 0:
+                raise ValueError('division by zero in array size')
+            return l % r
+        if isinstance(n.op, ast.LShift):
+            return l << r
+        if isinstance(n.op, ast.RShift):
+            return l >> r
+        if isinstance(n.op, ast.BitOr):
+            return l | r
+        if isinstance(n.op, ast.BitAnd):
+            return l & r
+        if isinstance(n.op, ast.BitXor):
+            return l ^ r
+        raise ValueError('unsupported binop in array size')
+    raise ValueError('array size must be an integer constant')
+
+
+def _is_t_sub(n: ast.expr, names: tuple) -> bool:
+    # t.<name>[...] 下标形式（names 内任一）
+    return (isinstance(n, ast.Subscript)
+            and isinstance(n.value, ast.Attribute)
+            and isinstance(n.value.value, ast.Name)
+            and n.value.value.id == 't'
+            and n.value.attr in names)
+
+
+def ir_type_sign(ann: ast.expr | None,
+                 gen=None) -> tuple[ir.Type, bool]:
+    # t.CXxx | t.CPtr | ... -> (LLVM 类型, 无符号?)；指针/数组取
+    # 被指向基类型的符号。
+    # 链上元素两类：标量基类型（唯一）+ t.CPtr 修饰（计数）；
+    # t.CPtr[T]/t.CArray[T]/t.CArrayN[T,N] 是自包含类型叶子
+    # （递归求值 T），与标量基类型互斥，可再叠 | t.CPtr。
     if ann is None:
         raise ValueError('void return uses ir.VoidType, not ir_type')
 
@@ -113,50 +176,64 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
             and ann.attr == 'CVoid'):
         return ir.VoidType(), False
 
-    parts: list[ast.expr] = []
-
-    def flat(n: ast.expr) -> None:
-        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr):
-            flat(n.left)
-            flat(n.right)
-        elif (isinstance(n, ast.Subscript)
-              and isinstance(n.value, ast.Attribute)
-              and isinstance(n.value.value, ast.Name)
-              and n.value.value.id == 't'
-              and n.value.attr == 'CPtr'):
-            # t.CPtr[T] -> T | t.CPtr：slice 并入链内再补一级指针，
-            # t.CPtr[t.CPtr[t.CInt32]] 嵌套自然得 i32**
-            flat(n.slice)
-            parts.append(n.value)
-        else:
-            parts.append(n)
-
-    flat(ann)
-
     base: ir.Type | None = None
     sign = False
     n_ptr = 0
     void_base = False   # t.CVoid 作为基类型 -> void*（LLVM 用 i8* 表示）
-    for p in parts:
+
+    def set_base(ty: ir.Type, s: bool) -> None:
+        nonlocal base, sign
+        if base is not None or void_base:
+            raise ValueError('type expr has multiple base types')
+        base, sign = ty, s
+
+    for p in _flat_or(ann):
+        # t.CPtr[T] -> T*；t.CArray[T] -> T*（C 形参 decay 语义）；
+        # t.CArrayN[T, N] -> [N x T]
+        if _is_t_sub(p, ('CPtr', 'CArray', 'CArrayN')):
+            name = p.value.attr
+            sl = p.slice
+            if name == 'CArrayN':
+                if not (isinstance(sl, ast.Tuple) and len(sl.elts) == 2):
+                    raise ValueError('t.CArrayN needs [T, N]')
+                inner, isign = ir_type_sign(sl.elts[0], gen)
+                if isinstance(inner, ir.VoidType):
+                    raise ValueError('array of void')
+                cnt = _count_const(sl.elts[1], gen)
+                if cnt <= 0:
+                    raise ValueError('array size must be positive')
+                set_base(ir.ArrayType(inner, cnt), isign)
+            else:
+                inner, isign = ir_type_sign(sl, gen)
+                # void* 目标 LLVM 用 i8*
+                pointee = (ir.IntType(8)
+                           if isinstance(inner, ir.VoidType) else inner)
+                set_base(ir.PointerType(pointee), isign)
+            continue
+        if _is_t_sub(p, ('CConst',)):
+            # const 限定词在指针/数组目标上无类型效果（quals 应已
+            # 被 split_quals 剥掉；嵌套 slice 内递归到达时透明处理）
+            inner, isign = ir_type_sign(p.slice, gen)
+            set_base(inner, isign)
+            continue
         if not (isinstance(p, ast.Attribute)
                 and isinstance(p.value, ast.Name) and p.value.id == 't'):
             raise ValueError(f'unsupported type expr: {ast.dump(p)}')
         name = p.attr
         if name in SCALARS:
-            if base is not None or void_base:
-                raise ValueError('type expr has multiple base types')
-            base = SCALARS[name]
-            sign = name.startswith('CU')  # CUInt*/CUChar/CUShort/...
+            set_base(SCALARS[name], name.startswith('CU'))
         elif name == 'CPtr':
             n_ptr += 1
         elif name == 'CCharPtr':
             # char* 别名 = t.CChar | t.CPtr（i8*）；可继续叠 CPtr -> char**
-            if base is not None or void_base:
-                raise ValueError('type expr has multiple base types')
-            base = ir.IntType(8)
+            set_base(ir.IntType(8), False)
             n_ptr += 1
         elif name in ('CArray', 'CArrayN'):
-            raise ValueError('array types not supported yet')
+            raise ValueError(
+                f't.{name} needs a type subscript '
+                f'(t.{name}[T] / t.{name}[T, N])')
+        elif name == 'CConst':
+            pass   # 裸 const 限定词：类型无效果
         elif name == 'CVoid':
             if base is not None or void_base:
                 raise ValueError('type expr has multiple base types')
@@ -173,8 +250,8 @@ def ir_type_sign(ann: ast.expr | None) -> tuple[ir.Type, bool]:
     return ty, sign
 
 
-def ir_type(ann: ast.expr | None) -> ir.Type:
-    return ir_type_sign(ann)[0]
+def ir_type(ann: ast.expr | None, gen=None) -> ir.Type:
+    return ir_type_sign(ann, gen)[0]
 
 
 def type_label(ann: ast.expr | None) -> str | None:

@@ -27,9 +27,10 @@ def _linkage(node: ast.FunctionDef) -> str:
     return linkage
 
 
-def _signature(node: ast.FunctionDef):
+def _signature(node: ast.FunctionDef, gen=None):
     # 返回 (ret_ir, ret_void, ret_sign, ret_label,
     #       param_tys, param_infos[(name, ty, sign, label)])
+    # gen：数组 size 宏（c.Define）求值用
     a: ast.arguments = node.args
     if (a.kwonlyargs or a.vararg or a.kwarg
             or a.defaults or a.kw_defaults):
@@ -51,7 +52,10 @@ def _signature(node: ast.FunctionDef):
         if quals - {'Const'}:
             raise ValueError(
                 f"{node.name}: unsupported qualifier on return type")
-        ret_ir, ret_sign = ctype.ir_type_sign(ann)
+        ret_ir, ret_sign = ctype.ir_type_sign(ann, gen)
+        if isinstance(ret_ir, ir.ArrayType):
+            raise ValueError(
+                f"{node.name}: cannot return array type")
         ret_void = isinstance(ret_ir, ir.VoidType)
         ret_label = ctype.type_label(node.returns)
 
@@ -63,10 +67,13 @@ def _signature(node: ast.FunctionDef):
             raise ValueError(
                 f"{node.name}: unsupported qualifier on parameter "
                 f"'{p.arg}'")
-        ty, sign = ctype.ir_type_sign(ann)
+        ty, sign = ctype.ir_type_sign(ann, gen)
         if isinstance(ty, ir.VoidType):
             raise ValueError(
                 f"{node.name}: parameter '{p.arg}' cannot be void")
+        if isinstance(ty, ir.ArrayType):
+            # C 规则：数组形参衰变为元素指针（int a[4] -> int *a）
+            ty = ir.PointerType(ty.element)
         param_tys.append(ty)
         param_infos.append(
             (p.arg, ty, sign, ctype.type_label(p.annotation)))
@@ -88,7 +95,7 @@ def predeclare(node: ast.Module, gen: 'GeneratorLLVM') -> None:
         seen.add(stmt.name)
         try:
             ret_ir, _, ret_sign, _, param_tys, param_infos = \
-                _signature(stmt)
+                _signature(stmt, gen)
         except Exception:
             continue
         gen.funcs[stmt.name] = ir.Function(
@@ -101,7 +108,7 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     if gen.in_func:
         raise ValueError(f'{node.name}: nested functions not supported')
     (ret_ir, ret_void, ret_sign, ret_label,
-     param_tys, param_infos) = _signature(node)
+     param_tys, param_infos) = _signature(node, gen)
 
     gen.ret_void = ret_void
     gen.func_sign[node.name] = ret_sign

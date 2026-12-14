@@ -239,7 +239,26 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
 - **`if t.TYPE_CHECKING:`**（或裸 `TYPE_CHECKING`）：if 体转译期整体
   跳过（类型检查专用代码，里面可以写未定义的 import/名字）；
   `else` 体恒执行。模块级和函数内都支持
-- **数组不支持**（`t.CArray`/`t.CArrayN` 报错，待实现）
+- **`t.CArrayN[T, N]` = `T[N]` 数组**（T=元素类型表达式可嵌套，
+  N=元素个数：整数字面量/常量表达式/`c.Define` 宏）：
+  `t.CArrayN[t.CInt32, 256]`、`t.CArrayN[t.CArrayN[t.CInt32, 2], 3]`
+  （二维）、`t.CArrayN[t.CPtr[t.CInt8], 10]`（指针数组）；
+  可与 `| t.CPtr` 组合得指针到数组 `t.CPtr[t.CArrayN[t.CInt8, 10]]`
+  = `int8_t(*)[10]`。**C 衰变语义**：数组名在表达式中自动转为
+  首元素指针——`arr[i]`、`arr + 1`、`f(arr)`、`arr == 0` 全部
+  按 `T*` 处理；`&arr` 等价物是 `c.getadr(arr)`（`T(*)[N]`）。
+  多维 `arr[i]` 取出的是行指针（再衰变），`arr[i][j]` 正常下标
+- **`t.CArray[T]` = `T*`**（对标 C 形参数组 `T a[]` 的 decay；
+  无下标变长数组不支持，写 `t.CPtr[T]` 或 `t.CArrayN`）
+- **数组初始化**：`[e0, e1, ...]`（或元组）用于声明初始化，
+  元素须为常量（int/float/字符 `'a'`/NULL/嵌套列表/`c.Define`），
+  不足补零、超出报错；指针元素只接受 NULL/0（字符串/地址
+  初始化暂不支持）。仅 AnnAssign 声明处有效，裸赋值 `a = [..]`
+  不行
+- **数组形参衰变**：`def f(a: t.CArrayN[t.CInt32, 4])` 签名为
+  `i32*`（同 `int a[4]` -> `int *a`）；返回数组类型报错
+- **数组全局**：模块级 `t.CArrayN` -> LLVM global `[N x T]`，
+  `t.CConst` 组合落 `.rodata`；`.pyi` extern 数组声明同样支持
 - 模块级初始化必须是常量
 - `c.Define` 只能用于模块级整型常量：不能放表达式、不能在函数内
   使用或赋值；适合做常量配置（版本号、缓冲区大小等）

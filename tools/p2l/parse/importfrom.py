@@ -371,7 +371,7 @@ def _bind_qual_func(q: str, name: str, node: ast.FunctionDef,
     # q = 'm.f'（限定名），name = LLVM 符号名
     try:
         ret_ir, _, _, ret_sign, param_tys, param_infos = \
-            functiondef._signature(node)
+            functiondef._signature(node, gen)
     except Exception:
         return   # 签名非法的函数由定义方编译时报错
     fty = ir.FunctionType(ret_ir, param_tys)
@@ -397,7 +397,7 @@ def _bind_qual_func(q: str, name: str, node: ast.FunctionDef,
 def _bind_qual_global(q: str, name: str, node: ast.AnnAssign,
                       gen: 'GeneratorLLVM') -> None:
     ann, quals = ctype.split_quals(node.annotation)
-    ty, sign = ctype.ir_type_sign(ann)
+    ty, sign = ctype.ir_type_sign(ann, gen)
     if isinstance(ty, ir.VoidType):
         return
     existing = gen.module.globals.get(name)
@@ -424,7 +424,7 @@ def _bind_func(name: str, local: str, node: ast.FunctionDef,
         return
     try:
         ret_ir, _, _, ret_sign, param_tys, param_infos = \
-            functiondef._signature(node)
+            functiondef._signature(node, gen)
     except Exception as e:
         raise ValueError(
             f"cannot import '{name}' from '{mod}': {e}") from e
@@ -451,7 +451,7 @@ def _bind_func(name: str, local: str, node: ast.FunctionDef,
 def _bind_global(name: str, local: str, node: ast.AnnAssign,
                  gen: 'GeneratorLLVM', mod: str) -> None:
     ann, quals = ctype.split_quals(node.annotation)
-    ty, sign = ctype.ir_type_sign(ann)
+    ty, sign = ctype.ir_type_sign(ann, gen)
     if isinstance(ty, ir.VoidType):
         raise ValueError(
             f"cannot import '{name}' from '{mod}': void type")
