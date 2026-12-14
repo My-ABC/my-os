@@ -1,0 +1,6 @@
+# p2l 存根：对标 mini-libc/include/stdlib.h（assert.py 只需 abort；
+# 其余函数待 stdlib.c 迁移时补全）。malloc 系返回 void* -> t.CPtr。
+import t
+
+def abort() -> t.CVoid: ...
+def exit(status: t.CInt32) -> t.CVoid: ...

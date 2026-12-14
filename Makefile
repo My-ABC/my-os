@@ -93,16 +93,21 @@ BOOT_IMG = build/boot.img
 # mini-libc 用户态库：编译为静态归档 build/libmyc.a
 LIBMYC_CFLAGS = -m32 -std=c11 -ffreestanding -fno-pie -fno-stack-protector -O2 \
 	-I mini-libc/include -MMD -MP
+# 已迁移 p2l 的 .c 存档在 oldc.tar.gz（oldc/mini-libc/src/）；
+# signal_raise.c 是 raise() 的 C 桩（'raise' 是 Python 关键字，
+# p2l 无法以此命名函数，signal.py 迁移其余部分）。
 LIBMYC_SRCS = mini-libc/syscall.S mini-libc/src/crt0.S \
 	mini-libc/setjmp.S \
-	mini-libc/src/string.c mini-libc/src/ctype.c mini-libc/src/stdio.c \
-	mini-libc/src/errno.c mini-libc/src/fs.c mini-libc/src/time.c \
-	mini-libc/src/unistd.c mini-libc/src/stdlib.c \
-	mini-libc/src/assert.c mini-libc/src/inttypes.c \
-	mini-libc/src/signal.c mini-libc/src/process.c \
-	mini-libc/src/console.c mini-libc/src/power.c
+	mini-libc/src/string.py mini-libc/src/ctype.py mini-libc/src/stdio.c \
+	mini-libc/src/errno.py mini-libc/src/fs.c mini-libc/src/time.c \
+	mini-libc/src/unistd.py mini-libc/src/stdlib.c \
+	mini-libc/src/assert.py mini-libc/src/inttypes.c \
+	mini-libc/src/signal.py mini-libc/src/signal_raise.c \
+	mini-libc/src/process.c \
+	mini-libc/src/console.py mini-libc/src/power.py
 LIBMYC_OBJS = $(patsubst mini-libc/%.S,$(BUILD_DIR)/mini-libc/%.o,$(filter %.S,$(LIBMYC_SRCS))) \
-	$(patsubst mini-libc/src/%.c,$(BUILD_DIR)/mini-libc/%.o,$(filter %.c,$(LIBMYC_SRCS)))
+	$(patsubst mini-libc/src/%.c,$(BUILD_DIR)/mini-libc/%.o,$(filter %.c,$(LIBMYC_SRCS))) \
+	$(patsubst mini-libc/src/%.py,$(BUILD_DIR)/mini-libc/%.o,$(filter %.py,$(LIBMYC_SRCS)))
 LIBMYC_DEPFILES = $(LIBMYC_OBJS:.o=.d)
 LIBMYC_A = $(BUILD_DIR)/libmyc.a
 
@@ -142,6 +147,22 @@ $(LIBMYC_A): $(LIBMYC_OBJS)
 $(BUILD_DIR)/mini-libc/%.o: mini-libc/%.S
 	mkdir -p $(dir $@)
 	$(CC) $(LIBMYC_CFLAGS) -c $< -o $@
+
+# 编译 mini-libc p2l 源：--root mini-libc/src --include mini-libc/include
+# 使 `from errno import errno` / `from sys.syscall import ...` 可用，
+# .pyi 存根提供宏合并与 extern 声明。
+# 必须排在 .c 规则之前：同名 .py/.c 并存时 make 按定义顺序取首个
+# 前提存在的模式规则，否则会误用 .c 编译。
+$(BUILD_DIR)/mini-libc/%.o: mini-libc/src/%.py
+	mkdir -p $(dir $@)
+	$(P2L) --root mini-libc/src --include mini-libc/include $(P2L_DEBUG) $< -o $(BUILD_DIR)/mini-libc/$*.ll
+ifeq ($(P2L_DEBUG),-g)
+	$(LLC) -filetype=asm $(P2L_LLC_DEBUG) -o $(BUILD_DIR)/mini-libc/$*.s $(BUILD_DIR)/mini-libc/$*.ll
+	python3 tools/p2l/asmfix.py $(BUILD_DIR)/mini-libc/$*.s $(BUILD_DIR)/mini-libc/$*.fix.s
+	$(LLVM_MC) -triple=i386 -filetype=obj -o $@ $(BUILD_DIR)/mini-libc/$*.fix.s
+else
+	$(LLC) -filetype=obj -o $@ $(BUILD_DIR)/mini-libc/$*.ll
+endif
 
 $(BUILD_DIR)/mini-libc/%.o: mini-libc/src/%.c
 	mkdir -p $(dir $@)
