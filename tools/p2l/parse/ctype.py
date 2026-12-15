@@ -87,6 +87,14 @@ SCALARS = {
     'CFloat': ir.FloatType(), 'CDouble': ir.DoubleType(),
 }
 
+# Python 内建名 -> C 类型别名（仅类型注解位置生效；
+# i386 上 C int = 32 位，float = 单精度）。int/float 是
+# Python 关键字式内建名，只在注解里按 C 语义解释。
+PY_ALIASES = {
+    'int': (ir.IntType(32), False),    # -> t.CInt32
+    'float': (ir.FloatType(), False),  # -> t.CFloat
+}
+
 
 def int_literal(node: ast.expr):
     # c.Define 允许的值：整数字面量（含一元 +/- 符号）；
@@ -243,6 +251,10 @@ def ir_type_sign(ann: ast.expr | None,
                 inner, isign = ir_type_sign(p.slice, gen)
                 set_base(inner, isign)
             # 裸 c.Const：直接跳过
+            continue
+        if isinstance(p, ast.Name) and p.id in PY_ALIASES:
+            # int / float 内建别名 -> CInt32 / CFloat
+            set_base(*PY_ALIASES[p.id])
             continue
         if _is_t_sub(p, ('CConst',)) or (
                 isinstance(p, ast.Attribute)

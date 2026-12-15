@@ -451,8 +451,11 @@ def _declared_type(name: str, gen: 'GeneratorLLVM') -> ir.Type | None:
 
 
 def _looks_like_type(node: ast.expr) -> bool:
-    # 类型表达式的叶子必须是 t.*/c.* 属性（可带下标 / | 链）；
-    # 用于把 sizeof 的实参分成「类型注解」与「其它表达式」
+    # 类型表达式的叶子必须是 t.*/c.* 属性或 int/float 内建别名
+    # （可带下标 / | 链）；用于把 sizeof 的实参分成
+    # 「类型注解」与「其它表达式」
+    if isinstance(node, ast.Name):
+        return node.id in ctype.PY_ALIASES
     if isinstance(node, ast.Attribute):
         return isinstance(node.value, ast.Name) \
             and node.value.id in ('t', 'c')
@@ -465,7 +468,7 @@ def _looks_like_type(node: ast.expr) -> bool:
 
 def _sizeof(arg: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
     # c.sizeof(T) / c.sizeof(var)：编译期 i32 常量，不产生指令
-    if isinstance(arg, ast.Name):
+    if isinstance(arg, ast.Name) and not _looks_like_type(arg):
         ty = _declared_type(arg.id, gen)
         if ty is None:
             raise ValueError(f'c.sizeof: unknown name {arg.id!r}')

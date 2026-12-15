@@ -59,20 +59,93 @@ def _elem_const(e, ty: ir.Type, gen):
         'pointer elements only accept NULL/0')
 
 
+def _rep_count(e: ast.expr, gen) -> int:
+    # [..] * N 的 N：整型常量（字面量/c.Define/一元/二元常量表达式）
+    if isinstance(e, ast.Constant) and isinstance(e.value, int) \
+            and not isinstance(e.value, bool):
+        return e.value
+    if isinstance(e, ast.Name) and gen is not None \
+            and e.id in gen.macros:
+        return _rep_count(ast.Constant(value=gen.macros[e.id]), gen)
+    if isinstance(e, ast.UnaryOp) \
+            and isinstance(e.op, (ast.UAdd, ast.USub)):
+        v = _rep_count(e.operand, gen)
+        return v if isinstance(e.op, ast.UAdd) else -v
+    if isinstance(e, ast.BinOp):
+        a, b = _rep_count(e.left, gen), _rep_count(e.right, gen)
+        if isinstance(e.op, ast.Add):
+            return a + b
+        if isinstance(e.op, ast.Sub):
+            return a - b
+        if isinstance(e.op, ast.Mult):
+            return a * b
+        if isinstance(e.op, ast.FloorDiv):
+            return a // b
+        if isinstance(e.op, ast.Mod):
+            return a % b
+        if isinstance(e.op, ast.LShift):
+            return a << b
+        if isinstance(e.op, ast.RShift):
+            return a >> b
+        if isinstance(e.op, ast.BitOr):
+            return a | b
+        if isinstance(e.op, ast.BitAnd):
+            return a & b
+        if isinstance(e.op, ast.BitXor):
+            return a ^ b
+    raise ValueError(
+        'line %d: array repeat count must be a constant int'
+        % e.lineno)
+
+
+def _init_elts(value: ast.expr, gen, depth: int = 0) -> list | None:
+    # 初始化元素列表展开：[a, b] / [..] * N / n * [..] / x + y
+    if depth > 8:
+        return None
+    if isinstance(value, ast.List):
+        return list(value.elts)
+    if isinstance(value, ast.BinOp):
+        if isinstance(value.op, ast.Mult):
+            if isinstance(value.left, ast.List):
+                seq, cnt = value.left, value.right
+            elif isinstance(value.right, ast.List):
+                seq, cnt = value.right, value.left
+            else:
+                return None
+            if len(seq.elts) != 1:
+                raise ValueError(
+                    'line %d: array repeat needs a single-element '
+                    'list like [0] * N' % value.lineno)
+            n = _rep_count(cnt, gen)
+            if n < 0:
+                raise ValueError(
+                    'line %d: negative array repeat count %d'
+                    % (value.lineno, n))
+            sub = _init_elts(seq, gen, depth + 1)
+            return (sub or []) * n if sub is not None else None
+        if isinstance(value.op, ast.Add):
+            a = _init_elts(value.left, gen, depth + 1)
+            b = _init_elts(value.right, gen, depth + 1)
+            if a is not None and b is not None:
+                return a + b
+    return None
+
+
 def _array_init(value: ast.expr, ty: ir.Type,
                 gen) -> ir.Value:
-    # [e0, e1, ...] / (e0, ...) -> ArrayType 常量；不足补零
+    # [e0, e1, ...] / (e0, ...) / [..] * N / 拼接 -> ArrayType 常量；不足补零
     if not isinstance(ty, ir.ArrayType):
         raise ValueError('array initializer needs an array type')
-    if not isinstance(value, (ast.List, ast.Tuple)):
+    elts = _init_elts(value, gen)
+    if elts is None:
         raise ValueError(
-            'line %d: array init must be a list literal [..]'
-            % value.lineno)
-    if len(value.elts) > ty.count:
+            'line %d: array init must be a list literal [..], '
+            '[..] * N or their concatenation' % value.lineno)
+    if len(elts) > ty.count:
         raise ValueError(
             'line %d: array init has %d elements, type holds %d'
-            % (value.lineno, len(value.elts), ty.count))
-    vals = [_elem_const(e, ty.element, gen) for e in value.elts]
+            % (value.lineno, len(elts), ty.count))
+    vals = [_elem_const(e, ty.element, gen) for e in elts]
     vals += [_elem_const(None, ty.element, gen)
              for _ in range(ty.count - len(vals))]
     return ir.Constant(ty, vals)

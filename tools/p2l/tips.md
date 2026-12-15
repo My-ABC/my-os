@@ -243,6 +243,11 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
 - 类型：`t.CInt8/16/32/64`、`t.CUInt8/16/32/64`、`t.CChar`、`t.CShort`、
   `t.CInt`、`t.CLong`、`t.CLongLong`、`t.CUChar`、`t.CUShort`、`t.CUInt`、
   `t.CULong`、`t.CULongLong`、`t.CFloat`、`t.CDouble`，`| t.CPtr` 加指针
+- **Python 内建别名**（仅类型注解位置）：`int` = `t.CInt32`、
+  `float` = `t.CFloat`（i386 下 C int 即 32 位、float 即单精度）；
+  可与 `|` 链/`t.CPtr` 组合（`x: int | t.CPtr` = `int*`），
+  `c.sizeof(int)`/`c.cast[int](x)` 同样可用；别名只在**注解**里
+  生效，表达式里的 `int`/`float` 仍是普通名字
 - `t.CVoid`：仅作返回注解（`-> t.CVoid` 等价于省略）；
   `t.CVoid | t.CPtr` = `void*`（LLVM `i8*`），可继续叠 `CPtr` 得 `void**`
 - **裸 `t.CPtr` = `void*`**（`i8*`）；`t.CPtr | t.CPtr` = `void**`
@@ -271,9 +276,13 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
   多维 `arr[i]` 取出的是行指针（再衰变），`arr[i][j]` 正常下标
 - **`t.CArray[T]` = `T*`**（对标 C 形参数组 `T a[]` 的 decay；
   无下标变长数组不支持，写 `t.CPtr[T]` 或 `t.CArrayN`）
-- **数组初始化**：`[e0, e1, ...]`（或元组）用于声明初始化，
+- **数组初始化**：`[e0, e1, ...]` 用于声明初始化，
   元素须为常量（int/float/字符 `'a'`/NULL/嵌套列表/`c.Define`），
-  不足补零、超出报错；指针元素只接受 NULL/0（字符串/地址
+  不足补零、超出报错；**`[v] * N` 重复填充**（单元素列表乘常量，
+  `N` 可为字面量/`c.Define`/常量表达式，`N * [v]` 同效；
+  元组 `(v,) * N`、多元素 `[a,b] * N`、负数 N 均报错）与
+  **`[..] + [..]` 拼接**可组合（`[9] + [7] * 2 + [6]`）；
+  指针元素只接受 NULL/0（字符串/地址
   初始化暂不支持）。仅 AnnAssign 声明处有效，裸赋值 `a = [..]`
   不行
 - **数组形参衰变**：`def f(a: t.CArrayN[t.CInt32, 4])` 签名为
