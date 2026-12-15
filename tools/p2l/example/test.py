@@ -12,7 +12,7 @@ vreg: t.CInt32 | c.Volatile = 0      # volatile：每次访存不优化
 kmax: c.Const[t.CInt32] = 42         # const：模块级 -> .rodata
 kmask: t.CInt32 | c.Const = 0xFF     # | 链内裸写法等价
 ktab: c.Const[t.CArrayN[t.CInt32, 3]] = [5, 6, 7]  # const 数组 -> .rodata
-gtab: t.CArrayN[t.CInt32, 10] = [7]  # 全局数组：补零初始化
+gtab: t.CArrayN[t.CInt32, 10] = [7]  # = {7,0,0,...,0}：给 1 个元素，其余补零
 
 def abs_val(v: t.CInt32) -> t.CInt32:
     if v < 0:
