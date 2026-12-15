@@ -410,6 +410,23 @@ c.Define      # 注解型整型宏（仅模块级整型常量）
 `ptrtoint`/`inttoptr`/指针互转 bitcast。`c.cast[t.CVoid](expr)` 即
 `(void)expr`——只保留副作用。裸写 `c.cast(x)` 报错（必须带类型）。
 
+### `asm` 内建（编译器魔法库）
+
+```python
+import asm
+
+asm.cli()   # -> call void asm sideeffect "cli", ""()
+asm.sti()   # -> call void asm sideeffect "sti", ""()
+```
+
+`asm.*` 调用被 parse 层直接翻译成 `ir.InlineAsm`（`sideeffect=True`），
+不产生函数调用——对标 C 内联汇编里的 `cli`/`sti` 指令。当前仅
+`cli`/`sti` 两个无参指令；`asm.inb`/`asm.rdtsc` 等报
+「not implemented yet」，参数个数非 0 报错。存根在
+`tools/p2l/include/asm.py`（同 `c.py`/`t.py`，仅供类型检查）。
+带参数指令需要 `{ax}`/`{dx}` 固定寄存器约束与 `$N` 操作数语法
+（LLVM 14 i386 后端），后续指令按此模式扩展。
+
 ### 类型注解版资格（linkage / volatile）
 
 ```python

@@ -496,6 +496,30 @@ def _c_attr(func: ast.expr) -> str | None:
     return None
 
 
+def _asm_attr(func: ast.expr) -> str | None:
+    if (isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == 'asm'):
+        return func.attr
+    return None
+
+
+_ASM_BUILTINS = {'cli', 'sti'}
+
+
+def _asm_call(attr: str, node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
+    # asm.cli()/asm.sti() -> call void asm sideeffect "cli", ""()
+    if attr not in _ASM_BUILTINS:
+        raise ValueError(f'asm.{attr} not implemented yet')
+    if node.keywords or node.args:
+        raise ValueError(f'asm.{attr} takes no arguments')
+    assert gen.builder is not None
+    a = ir.InlineAsm(
+        ir.FunctionType(ir.VoidType(), []), attr, '', side_effect=True)
+    gen.builder.call(a, [])
+    return ir.Constant(I32, 0)   # void：占位值，语句位被丢弃
+
+
 def _cast(ann: ast.expr, node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     # c.cast[T](x) -> (T)x：按目标 C 类型 coerce（int 截断/符号扩展、
     # ptrtoint/inttoptr/bitcast、int<->float），结果符号取目标类型
@@ -544,6 +568,9 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
         if node.keywords or len(node.args) != 1:
             raise ValueError('c.sizeof takes exactly one argument')
         return _sizeof(node.args[0], gen)
+    aattr = _asm_attr(node.func)
+    if aattr is not None:
+        return _asm_call(aattr, node, gen)
     # 普通调用
     func = node.func
     if isinstance(func, ast.Name):
