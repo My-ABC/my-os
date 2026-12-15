@@ -257,6 +257,13 @@ def main() -> t.CInt32:
     stdio.printf("goto %d %d %d\n",
                  goto_back(), goto_fwd(), goto_with())  # 10 7 5
 
+    # c.sizeof：编译期常量；类型注解与变量名两种形态
+    sztab: t.CArrayN[t.CInt32, 4] = [1, 2, 3, 4]
+    stdio.printf("sizeof %d %d %d %d %d %d\n",
+                 c.sizeof(t.CInt32), c.sizeof(t.CArrayN[t.CInt32, 4]),
+                 c.sizeof(t.CPtr), c.sizeof(sztab), c.sizeof(x),
+                 sizeof_arr(sztab))                        # 4 16 4 16 4 4
+
     return 0
 
 
@@ -324,3 +331,8 @@ def goto_with() -> t.CInt32:
         if i < 5:
             raise c.Goto("wtop")
     return i
+
+def sizeof_arr(a: t.CArrayN[t.CInt32, 4]) -> t.CInt32:
+    # 形参按 C 规则衰变为 int*：sizeof(a) 是指针大小 4，
+    # 不是数组的 16（变量名形态不衰变，形参已在签名处衰变）
+    return c.sizeof(a)

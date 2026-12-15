@@ -371,8 +371,23 @@ c.right_add(x)  # x++：后缀自增，返回旧值
 c.left_sub(x)   # --x：前缀自减，返回新值
 c.right_sub(x)  # x--：后缀自减，返回旧值
 c.scope()     # with c.scope(): 透明块
+c.sizeof(x)   # sizeof：编译期 i32 常量，x 为类型注解或变量名
 c.Define      # 注解型整型宏（仅模块级整型常量）
 ```
+
+`c.sizeof` 两种实参形态，均编译期求值为 `i32` 常量（不产生指令）：
+
+- **类型注解**：`c.sizeof(t.CInt32)` → 4、`c.sizeof(t.CArrayN[t.CInt32, 4])`
+  → 16、`c.sizeof(t.CPtr)` / `c.sizeof(t.CInt32 | t.CPtr)` → 4、
+  `c.sizeof(t.CDouble)` → 8；`|` 链与 `t.CPtr[T]`/`t.CArrayN[T,N]` 下标
+  均可。`c.sizeof(t.CVoid)` 报错（void 无大小）
+- **变量名**：`c.sizeof(arr)` 按声明类型计字节数，**不衰变**
+  （`arr: t.CArrayN[t.CInt32,4]` → 16，同 C `sizeof arr`）；
+  形参已在签名处衰变为指针，`sizeof(a)` → 4
+- 边界报错：`sizeof(x + 1)`/`sizeof(c.getadr(x))`/字面量 →
+  「expects a type or a variable name」；未知类型/未知变量名分别报
+  「not supported yet」/「unknown name」；不做表达式类型推断、
+  不做 int/float/list 别名映射
 
 `++`/`--` 的 lvalue 可以是变量、`p[i]`、`p[0]`（即 `*p`）；
 指针按元素 GEP（`char*` 前进 1 字节、`int*` 前进 4），数值/浮点加减。

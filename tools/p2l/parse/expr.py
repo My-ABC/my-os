@@ -442,6 +442,49 @@ def _boolop(node: ast.BoolOp, gen: 'GeneratorLLVM') -> ir.Value:
     return acc
 
 
+def _declared_type(name: str, gen: 'GeneratorLLVM') -> ir.Type | None:
+    # 变量名 -> 声明的 LLVM 类型（vtypes 与 vars 平行，取最内层作用域）
+    for i in range(len(gen.vars) - 1, -1, -1):
+        if name in gen.vars[i]:
+            return gen.vtypes[i].get(name)
+    return None
+
+
+def _looks_like_type(node: ast.expr) -> bool:
+    # 类型表达式的叶子必须是 t.*/c.* 属性（可带下标 / | 链）；
+    # 用于把 sizeof 的实参分成「类型注解」与「其它表达式」
+    if isinstance(node, ast.Attribute):
+        return isinstance(node.value, ast.Name) \
+            and node.value.id in ('t', 'c')
+    if isinstance(node, ast.Subscript):
+        return _looks_like_type(node.value)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _looks_like_type(node.left) and _looks_like_type(node.right)
+    return False
+
+
+def _sizeof(arg: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
+    # c.sizeof(T) / c.sizeof(var)：编译期 i32 常量，不产生指令
+    if isinstance(arg, ast.Name):
+        ty = _declared_type(arg.id, gen)
+        if ty is None:
+            raise ValueError(f'c.sizeof: unknown name {arg.id!r}')
+    elif _looks_like_type(arg):
+        try:
+            ty, _ = ctype.ir_type_sign(arg, gen)
+        except ValueError as e:
+            raise ValueError(f'c.sizeof: {e}')
+    else:
+        raise ValueError(
+            'c.sizeof expects a type or a variable name, '
+            f'got {ast.dump(arg)}')
+    if isinstance(ty, ir.VoidType):
+        raise ValueError('c.sizeof: void has no size')
+    r = ir.Constant(I32, _type_size(ty))
+    gen.mark(r, True)   # sizeof 结果无符号（同 C size_t）
+    return r
+
+
 def _c_attr(func: ast.expr) -> str | None:
     if (isinstance(func, ast.Attribute)
             and isinstance(func.value, ast.Name)
@@ -494,6 +537,10 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
         raise ValueError('c.byref only allowed as a function argument')
     if cattr in ('left_add', 'right_add', 'left_sub', 'right_sub'):
         return _incdec(node, gen, cattr)
+    if cattr == 'sizeof':
+        if node.keywords or len(node.args) != 1:
+            raise ValueError('c.sizeof takes exactly one argument')
+        return _sizeof(node.args[0], gen)
     # 普通调用
     func = node.func
     if isinstance(func, ast.Name):

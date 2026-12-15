@@ -1,5 +1,7 @@
 from typing import Any
 
+import t
+
 # p2l 宏/内建定义。AST 转译器按名字解析（parse/define_.py、
 # parse/expr.py、parse/with_.py），值统一为 Any 让 Pylance
 # 不把注解当非法类型表达式。
@@ -62,6 +64,10 @@ def getval(p) -> Any:
 
 def getadr(x) -> Any:
     ...  # c.getadr(x) -> &x
+
+
+def sizeof(x: Any) -> t.CUInt32:
+    ...  # c.sizeof(T)/c.sizeof(var) -> 编译期 i32 常量（字节数）
 
 
 def left_add(x) -> Any:
