@@ -253,6 +253,10 @@ def main() -> t.CInt32:
         + bool_combo(-1, -2, -3, -4)
     stdio.printf("boolcombo %d\n", bc)      # 0+1+0 = 1
 
+    # goto/label：裸语句 + with 两种形态，前向/后向跳转
+    stdio.printf("goto %d %d %d\n",
+                 goto_back(), goto_fwd(), goto_with())  # 10 7 5
+
     return 0
 
 
@@ -292,3 +296,31 @@ def fib(n: t.CInt32) -> t.CInt32:
     if n <= 1:
         return n
     return fib(n - 1) + fib(n - 2)
+
+def goto_back() -> t.CInt32:
+    # 后向 goto（循环）：裸 c.Setlabel 语句形态
+    i: t.CInt32 = 0
+    c.Setlabel("top")
+    i = i + 1
+    if i < 10:
+        raise c.Goto("top")
+    return i
+
+def goto_fwd() -> t.CInt32:
+    # 前向 goto：跳到后面定义的标签
+    i: t.CInt32 = 1
+    if i == 1:
+        raise c.Goto("skip")
+    i = 99
+    c.Setlabel("skip")
+    i = i + 6
+    return i
+
+def goto_with() -> t.CInt32:
+    # with c.Setlabel("x"): 块形态（块体带作用域）
+    i: t.CInt32 = 0
+    with c.Setlabel("wtop"):
+        i = i + 1
+        if i < 5:
+            raise c.Goto("wtop")
+    return i

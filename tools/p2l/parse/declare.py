@@ -152,6 +152,7 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             gen.volatiles.add(g.name)
         if 'Const' in quals:
             g.global_constant = True   # @x = constant -> .rodata
+            gen.consts[-1].add(name)
         g.initializer = init
         scope[name] = g
         gen.signs[-1][name] = sign
@@ -176,6 +177,8 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     alloca = gen.builder.alloca(ty, name=name)
     if 'Volatile' in quals:
         gen.volatiles.add(alloca.name)
+    if 'Const' in quals:
+        gen.consts[-1].add(name)
     gen.builder.position_at_end(cur)
     scope[name] = alloca
     gen.signs[-1][name] = sign

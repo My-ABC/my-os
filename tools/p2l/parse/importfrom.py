@@ -451,6 +451,8 @@ def _bind_qual_global(q: str, name: str, node: ast.AnnAssign,
         g.linkage = 'external'
     if 'Volatile' in quals:
         gen.volatiles.add(g.name)
+    if 'Const' in quals:
+        g.global_constant = True
     gen.qual_globals[q] = g
     gen.qual_signs[q] = sign
 
@@ -517,6 +519,9 @@ def _bind_global(name: str, local: str, node: ast.AnnAssign,
         g.linkage = 'external'
     if 'Volatile' in quals:
         gen.volatiles.add(g.name)
+    if 'Const' in quals:
+        g.global_constant = True
+        gen.consts[-1].add(local)
     scope[local] = g
     gen.signs[-1][local] = sign
     gen.vtypes[-1][local] = ty

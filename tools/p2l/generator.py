@@ -4,8 +4,8 @@ import re
 from llvmlite import ir
 
 from parse import (assign, declare, define_, expr, exprstmt, for_,
-                   functiondef, if_, import_, importfrom, match_, module,
-                   return_, while_, with_)
+                   functiondef, if_, import_, importfrom, label, match_,
+                   module, return_, while_, with_)
 
 I32 = ir.IntType(32)
 
@@ -41,6 +41,8 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
         self.signs: list[dict[str, bool]] = [{}]     # 与 vars 平行：变量是否无符号
         self.vtypes: list[dict[str, ir.Type]] = [{}] # 与 vars 平行：声明的 LLVM 类型
+        self.consts: list[set[str]] = [set()]        # 与 vars 平行：const 变量名
+        self.labels: dict[str, ir.Block] = {}        # 当前函数标签 -> 基本块
         self._dbg_pushed: list[bool] = [False]       # 与 vars 平行：本层是否推了 DILexicalBlock
         self.vsign: dict[int, bool] = {}             # id(value) -> 无符号?（表达式传播）
         self.func_sign: dict[str, bool] = {}         # 函数返回值是否无符号
@@ -99,7 +101,8 @@ class GeneratorLLVM(ast.NodeVisitor):
         # 个函数 return 的影响。
         if (self.in_func and self.builder is not None
                 and self.builder.block is not None
-                and self.builder.block.is_terminated):
+                and self.builder.block.is_terminated
+                and not label.is_label_stmt(node)):
             return
         self.visit(node)
 
@@ -110,6 +113,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.vars.append({})
         self.signs.append({})
         self.vtypes.append({})
+        self.consts.append(set())
         pushed = False
         d = self._dbg
         if (dbg_block and self.debug and d is not None
@@ -126,6 +130,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.vars.pop()
         self.signs.pop()
         self.vtypes.pop()
+        self.consts.pop()
         if self._dbg_pushed.pop() and self._dbg is not None:
             self._dbg.pop_block()
 
@@ -142,6 +147,42 @@ class GeneratorLLVM(ast.NodeVisitor):
                 return s[name]
         return False
 
+    # ---------- const 写保护 ----------
+
+    def const_name(self, name: str) -> bool:
+        # 名字解析到的最内层作用域是否 const（与 _lookup 同规则）
+        for i in range(len(self.vars) - 1, -1, -1):
+            if name in self.vars[i]:
+                return name in self.consts[i]
+        return False
+
+    def check_writable_name(self, name: str) -> None:
+        if self.const_name(name):
+            raise ValueError(f'cannot assign to const variable: {name}')
+
+    @staticmethod
+    def _const_global(ptr: ir.Value) -> ir.GlobalVariable | None:
+        # 解 GEP 链找底层 const 全局（ktab[0] = x 也要拦）
+        while getattr(ptr, 'opname', '') == 'getelementptr':
+            ptr = ptr.pointer
+        return ptr if isinstance(ptr, ir.GlobalVariable) \
+            and ptr.global_constant else None
+
+    def check_writable_ptr(self, ptr: ir.Value) -> None:
+        g = self._const_global(ptr)
+        if g is not None:
+            raise ValueError(f"cannot assign to const global: '{g.name}'")
+
+    def check_writable_target(self, node: ast.expr, ptr: ir.Value) -> None:
+        # 赋值/自增目标：Name 查 consts 作用域，Subscript 查基名，
+        # 指针再查 const 全局（m.g / ktab[i] 路径）
+        if isinstance(node, ast.Name):
+            self.check_writable_name(node.id)
+        elif isinstance(node, ast.Subscript) \
+                and isinstance(node.value, ast.Name):
+            self.check_writable_name(node.value.id)
+        self.check_writable_ptr(ptr)
+
     # ---------- 变量存取 ----------
 
     def _lookup(self, name: str) -> ir.Value:
@@ -153,6 +194,8 @@ class GeneratorLLVM(ast.NodeVisitor):
     def _store_name(self, name: str, val: ir.Value) -> None:
         assert self.builder is not None
         ptr = self._lookup(name)
+        self.check_writable_name(name)
+        self.check_writable_ptr(ptr)
         elem_ty = ptr.type.pointee
         self.builder.store(self.coerce(val, elem_ty), ptr)
 
@@ -254,6 +297,9 @@ class GeneratorLLVM(ast.NodeVisitor):
 
     def visit_Match(self, node: ast.Match) -> 'GeneratorLLVM':
         return match_.visit(node, self)
+
+    def visit_Raise(self, node: ast.Raise) -> 'GeneratorLLVM':
+        return label.visit_raise(node, self)
 
     def visit_Break(self, node: ast.Break) -> 'GeneratorLLVM':
         return while_.visit_break(node, self)

@@ -327,6 +327,9 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | `x = e` / `p[i] = e` | ✓ 赋值（目标必须已声明） |
 | `if / elif / else` | ✓ 仅函数内，见下文 |
 | `with c.scope():` | ✓ 透明块（不产生 IR 块），但有块作用域：体内声明不泄漏到外层 |
+| `c.Setlabel("x")` | ✓ 定义标签 x（仅函数内，纯位置标记，无作用域） |
+| `with c.Setlabel("x"):` | ✓ 定义标签 x + 块体带作用域（同 `c.scope()`） |
+| `raise c.Goto("x")` | ✓ 无条件跳转到标签 x（C `goto` 等价；仅函数内） |
 | `return [e]` | ✓ |
 | `pass` / `...` | ✓ 空操作 |
 | 表达式语句 | 仅 `f(...)` 调用（取副作用） |
@@ -403,8 +406,8 @@ MASK: t.CInt32 | c.Const = 0xFF     # | 链内裸写法等价
   - 函数参数/返回注解接受但忽略（C 里顶层 const 本就是 no-op）；
     `c.Volatile` 等其它资格在参数/返回仍报错
   - **局部变量**接受但无 LLVM 效果（alloca 不能是 constant）；
-    对 const 全局的二次赋值不做编译期检查（LLVM 层面是只读内存，
-    写入属未定义行为）
+    const 变量（全局/局部/导入）的**二次赋值编译期报错**
+    （`x = ..`/`x += ..`/`x++`/`x[i] = ..`/`m.x = ..` 均拦截）
   - `const T *p` 的指针目标 const：LLVM 不透明指针下无差异，
     `c.Const[t.CCharPtr]` 与 `t.CCharPtr` 生成相同 IR
 - `c.Static` 全局与 `@c.Static` 函数同规则：`_collect` 不收录，
@@ -601,3 +604,32 @@ match scancode:
   pattern、`match` 在模块级
 - `break`/`continue` 作用域：switch 内 `break` 出 switch；switch
   嵌在循环里时 `continue` 仍作用于外层循环（C 语义）
+
+## `goto` / 标签
+
+C `goto` 等价物：标签 + `raise c.Goto("name")` 无条件跳转，仅函数内。
+标签有两种定义形态：
+
+```python
+def f() -> t.CInt32:
+    i: t.CInt32 = 0
+    c.Setlabel("top")              # 裸语句：纯位置标记，无作用域
+    i = i + 1
+    if i < 10:
+        raise c.Goto("top")        # 后向跳转（循环）
+    with c.Setlabel("done"):       # with 形态：块体带作用域
+        i = i + 100
+    return i
+```
+
+- **预扫描**：函数体编译前先收集全部 `c.Setlabel`，`raise c.Goto`
+  可前向引用后面才定义的标签；**未定义标签 / 重名标签编译期报错**
+- `with c.Setlabel("x"):` 的块体与 `with c.scope():` 一样有词法
+  作用域（体内声明不泄漏）；裸 `c.Setlabel("x")` 无作用域
+- 标签是**函数作用域**（同 C）：goto 可跨 if/while/with 边界跳转，
+  也可跳进块内；跳过的声明对应 alloca 已提升到入口块、值未初始化
+  （同 C 跳过初始化）
+- 死代码豁免：goto/return/break 后的 `c.Setlabel` 仍会落块
+  （它是潜在跳转目标）；`if TYPE_CHECKING:` 等编译期死分支里的
+  标签块自动补 `unreachable`
+- 其它 `raise` 形式、模块级 label/goto 均报错

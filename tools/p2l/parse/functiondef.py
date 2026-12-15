@@ -3,7 +3,7 @@ import sys
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
-from parse import ctype, dbg
+from parse import ctype, dbg, label
 
 if TYPE_CHECKING:
     from generator import GeneratorLLVM
@@ -171,6 +171,8 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         gen.signs[-1][pname] = sign
         gen.vtypes[-1][pname] = ty
         gen.mark(alloca, sign)
+    # 标签预扫描：收集 c.Setlabel 并预建基本块，goto 可前向引用
+    gen.labels = label.prescan(node.body, node.name, fn)
     for stmt in node.body:
         gen._stmt(stmt)
     gen.leave_scope()
@@ -184,6 +186,12 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             if isinstance(gen.ret_ty, ir.PointerType) \
             else ir.Constant(gen.ret_ty, 0)
         gen.builder.ret(None if gen.ret_void else default)
+    # 未被访问的标签块（如 TYPE_CHECKING 死分支里的 Setlabel）
+    # 补 unreachable，保证每个基本块都有终止符
+    for blk in gen.labels.values():
+        if not blk.is_terminated:
+            ir.IRBuilder(blk).unreachable()
+    gen.labels = {}
     if gen.debug:
         gen._dbg.leave_subprogram()
     return gen

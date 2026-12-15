@@ -1,6 +1,7 @@
 import ast
 from typing import TYPE_CHECKING
 
+from parse import label
 from parse.if_ import _body
 
 if TYPE_CHECKING:
@@ -13,6 +14,12 @@ def visit(node: ast.With, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         raise ValueError('with: only single item supported')
     item = node.items[0]
     ctx = item.context_expr
+    if item.optional_vars is None \
+            and label.setlabel_call(ctx) is not None:
+        # with c.Setlabel("x"): ... -> 定义标签 x，块体带作用域
+        label.define(label.label_name(ctx), gen)
+        _body(node.body, gen)
+        return gen
     if item.optional_vars is not None or not (
             isinstance(ctx, ast.Call)
             and isinstance(ctx.func, ast.Attribute)

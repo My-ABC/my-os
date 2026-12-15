@@ -32,6 +32,7 @@ def visit_augassign(node: ast.AugAssign,
         raise ValueError(f'unsupported augassign: {name}')
 
     ptr = _aug_target(node, gen)
+    gen.check_writable_target(node.target, ptr)
     elem_ty = ptr.type.pointee
     cur = gen.builder.load(ptr)
     # 复用表达式路径的符号标记：Name 用名字符号，Subscript 用指针符号
@@ -55,6 +56,7 @@ def visit(node: ast.Assign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     else:
         # Subscript / m.g：lvalue_ptr 统一处理
         ptr = gen.lvalue_ptr(target)
+        gen.check_writable_target(target, ptr)
         elem_ty = ptr.type.pointee
         gen.builder.store(gen.coerce(val, elem_ty), ptr)
     return gen

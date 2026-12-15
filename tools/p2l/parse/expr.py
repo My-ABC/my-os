@@ -553,6 +553,7 @@ def _incdec(node: ast.Call, gen: 'GeneratorLLVM', kind: str) -> ir.Value:
         raise ValueError(f'c.{kind} takes exactly one argument')
     arg = node.args[0]
     ptr = gen.lvalue_ptr(arg)
+    gen.check_writable_target(arg, ptr)
     elem = ptr.type.pointee
     old = gen.builder.load(ptr)
     delta = -1 if 'sub' in kind else 1
