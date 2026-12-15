@@ -1,5 +1,5 @@
 # p2l 存根：对标 include/drivers/serial.h。
-# 实现仍在 src/drivers/serial.c（未迁移），此处只提供 extern 声明。
+# 实现在 src/drivers/serial.py（serial.c 已归档 oldc.tar.gz）。
 import t, c
 
 SERIAL_COM1: c.Define = 0x3F8

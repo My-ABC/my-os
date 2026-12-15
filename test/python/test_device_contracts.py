@@ -37,9 +37,10 @@ class DeviceContractTests(unittest.TestCase):
         self.assertIn("current_scancode_set = set", text)
 
     def test_serial_read_is_bounded(self):
-        text = source("src/drivers/serial.c")
-        self.assertIn("if (!serial_is_data_available())",
-                      function_body(text, "serial_getchar"))
+        # serial.c 已迁移 p2l -> src/drivers/serial.py
+        text = source("src/drivers/serial.py")
+        self.assertIn("serial_is_data_available() == 0",
+                      py_function_body(text, "serial_getchar"))
         self.assertNotIn("serial_gets", text)
         self.assertNotIn("serial_wait_char", text)
 
