@@ -248,4 +248,12 @@ The default QEMU `pc` machine (SeaBIOS) only exposes an ACPI 1.0 FADT, which has
 
 ## License
 
-[GPLv2](LICENSE)
+This repository is licensed under **GPLv2** (see [LICENSE](LICENSE)).
+
+**Exceptions:** the following subdirectories are licensed under **MIT**
+(see their own `LICENSE` files):
+
+- [`tools/p2l/`](tools/p2l/) — the P2L compiler and its dialect
+- [`mini-libc/`](mini-libc/) — the user-space C library
+
+All other code follows the root GPLv2 license.

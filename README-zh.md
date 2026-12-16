@@ -220,4 +220,11 @@ QEMU 默认的 `pc` 机型（SeaBIOS）只提供 ACPI 1.0 的 FADT，里面没�
 
 ## 许可证
 
-[GPLv2](LICENSE)
+本仓库以 **GPLv2** 发布（见 [LICENSE](LICENSE)）。
+
+**例外**：以下子目录以 **MIT** 许可证发布（见各自目录下的 `LICENSE` 文件）：
+
+- [`tools/p2l/`](tools/p2l/) — P2L 编译器及其方言
+- [`mini-libc/`](mini-libc/) — 用户态 C 库
+
+其余代码遵循根 GPLv2 许可证。
