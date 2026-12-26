@@ -70,3 +70,25 @@ dereferences it unchecked), since the panic reboots the machine.
 Separate bounded run with 6 GiB guest RAM exercising
 `pmm_alloc_page_at_or_above(4 GiB)` and PAE mapping/verification. Only
 run on hosts with enough memory.
+
+## Running on tiny386 (`~/tiny386`)
+
+The [My-ABC/tiny386](https://github.com/My-ABC/tiny386) fork provides
+the hardware emulation MyOS needs: a CR4 register with a 3-level PAE
+page walk (incl. large pages), the CPUID PAE bit, a stale-PIC-IRQ
+guard, and 0xff reads for absent UARTs.
+
+```bash
+cd ~/my-os && make build && make superdisk
+cp build/superdisk.img ~/tiny386/superdisk.img
+cd ~/tiny386 && make USE_SLIRP=n USE_TUNTAP=n USE_FAST=y
+./tiny386 tiny386.ini        # X11 window + keyboard input
+./tiny386_headless tiny386.ini  # serial log only, no window
+```
+
+Key `tiny386.ini` settings: `[cpu] gen = 6` (gen<=4 lacks the ID flag
+in EFLAGS_MASK, hanging the kernel's CPUID precheck), `bios`/
+`vga_bios` under `roms/`, `hda = superdisk.img` (paths are relative
+to the launch directory). Known limits: 32-bit physical addressing
+(<=4 GiB RAM), no COM2/3/4 UARTs (writes dropped, reads 0xff — the
+Ring-3 COM3 mirror never stalls), ATA over PIO.

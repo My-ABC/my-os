@@ -14,7 +14,7 @@ adopted one at a time as needs arise.
 | Driver | Capability | Limits |
 |---|---|---|
 | ATA PIO (`ata.c`) | Primary-master disk, LBA28, polled PIO read/write of ≤255 sectors per call | No LBA48, no DMA/UDMA, no write-cache flush, no IRQ14, single channel (no slave/secondary), no ATAPI, no error-detail propagation |
-| Keyboard (`keyboard.c`) | IRQ1, scancode sets 1–2, per-vt 256-byte ring buffers (`VT_COUNT` slots), ASCII + Shift/Caps/Num, F1/F2 consumed for vt switching, Ctrl+C → SIGINT | Arrow/function/extended keys unmapped beyond F1/F2, no escape sequences, no UTF-8, Alt/Ctrl tracked but mostly unused, buffer overflow drops keys silently |
+| Keyboard (`keyboard.c`) | IRQ1, scancode sets 1–2, per-vt 256-byte ring buffers (`VT_COUNT` slots), ASCII + Shift/Caps/Num, arrow keys and Del mapped to control bytes, F1/F2 consumed for vt switching, Ctrl+C → SIGINT | Ins/Home/End/PgUp/PgDn and other extended keys unmapped, no escape sequences, no UTF-8, Alt/Ctrl tracked but mostly unused, buffer overflow drops keys silently |
 | PIC (`pic.py`, p2l) | 8259A master/slave remap to IRQ32+, per-line mask, EOI | No spurious-IRQ handling, no priority/IRR inspection, no IRQ sharing model |
 | PIT (`pit.py`) | 8253 channel 0 at `PIT_FREQUENCY` (100 Hz), tick counter, drives scheduler + VBE cursor blink | Channel 0 only, no read-back/latency measurement, coarse time source |
 | RTC (`rtc.c`) | MC146818 CMOS time, BCD/12–24 h decode, century heuristic, Beijing-time and Unix-timestamp helpers | No IRQ8 alarm/update-ended, century inferred by range guess, no HPET fallback |

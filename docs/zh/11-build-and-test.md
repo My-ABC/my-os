@@ -64,3 +64,24 @@ QEMU 会话：主套件以用户堆 OOM 杀进程收尾（堆块在进程死亡�
 独立的有界运行，使用 6 GiB 客户机内存，验证
 `pmm_alloc_page_at_or_above(4 GiB)` 及 PAE 映射/回读。仅在内存充足的
 主机上运行。
+
+## tiny386 实机风格运行（`~/tiny386`）
+
+[My-ABC/tiny386](https://github.com/My-ABC/tiny386) fork 已补齐
+MyOS 所需的硬件模拟：CR4 寄存器 + PAE 三级页表遍历（含大页）、
+CPUID PAE 位、过期 PIC 中断门控、无 UART 端口读返回 0xff。
+
+```bash
+cd ~/my-os && make build && make superdisk
+cp build/superdisk.img ~/tiny386/superdisk.img
+cd ~/tiny386 && make USE_SLIRP=n USE_TUNTAP=n USE_FAST=y
+./tiny386 tiny386.ini        # X11 窗口 + 键盘输入
+./tiny386_headless tiny386.ini  # 仅串口日志，无窗口
+```
+
+`tiny386.ini` 关键项：`[cpu] gen = 6`（gen≤4 的 EFLAGS 掩码缺
+ID 位，内核 CPUID 前置检测会挂起）、`bios`/`vga_bios` 指向
+`roms/` 下的 SeaBIOS/VGA BIOS、`hda = superdisk.img`（路径相对
+启动目录）。已知边界：物理地址空间 32 位（≤4 GiB RAM）、
+COM2/3/4 无 UART（写丢弃、读 0xff，Ring3 COM3 镜像不阻塞）、
+ATA 走 PIO。
