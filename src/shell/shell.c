@@ -1103,6 +1103,17 @@ static void shell_read_line(char *line, int size) {
             }
             continue;
         }
+        if (c == KEYBOARD_KEY_DELETE) {
+            if (cursor < length) {
+                memmove(line + cursor, line + cursor + 1,
+                        (uint32_t)(length - cursor - 1));
+                --length;
+                line[length] = '\0';
+                shell_paint_line(line, length, cursor, length + 1,
+                                 origin_row, origin_col);
+            }
+            continue;
+        }
         if (length < size - 1) {
             memmove(line + cursor + 1, line + cursor,
                     (uint32_t)(length - cursor));

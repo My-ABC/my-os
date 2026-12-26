@@ -12,6 +12,7 @@
 #define KEYBOARD_KEY_LEFT  0x03
 #define KEYBOARD_KEY_RIGHT 0x04
 #define KEYBOARD_KEY_SIGINT 0x05  /* Ctrl+C */
+#define KEYBOARD_KEY_DELETE 0x06  /* Del: delete char under cursor */
 
 void keyboard_init(void);
 

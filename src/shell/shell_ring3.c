@@ -48,6 +48,7 @@
 #define KEY_DOWN   2
 #define KEY_LEFT   3
 #define KEY_RIGHT  4
+#define KEY_DELETE 6
 
 static volatile sig_atomic_t got_sigint;
 
@@ -488,6 +489,17 @@ static void read_line(char *line, int size) {
                     paint_line(line, length, cursor, length + 1,
                                origin_row, origin_col);
                 }
+            }
+            continue;
+        }
+        if (c == KEY_DELETE) {
+            if (cursor < length) {
+                memmove(line + cursor, line + cursor + 1,
+                        (size_t)(length - cursor - 1));
+                --length;
+                line[length] = '\0';
+                paint_line(line, length, cursor, length + 1,
+                           origin_row, origin_col);
             }
             continue;
         }

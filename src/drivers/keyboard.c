@@ -284,6 +284,8 @@ void keyboard_irq(void) {
             c = KEYBOARD_KEY_LEFT;
         } else if (scancode == 0x4D) {
             c = KEYBOARD_KEY_RIGHT;
+        } else if (scancode == 0x53) {
+            c = KEYBOARD_KEY_DELETE;
         } else {
             c = 0;
         }
