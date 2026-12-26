@@ -15,6 +15,11 @@ kmask: t.CInt32 | c.Const = 0xFF     # | 链内裸写法等价
 ktab: c.Const[t.CArrayN[t.CInt32, 3]] = [5, 6, 7]  # const 数组 -> .rodata
 gtab: t.CArrayN[t.CInt32, 10] = [7]  # = {7,0,0,...,0}：给 1 个元素，其余补零
 
+# 函数指针全局（须在 main 之前：模块级变量按顺序处理，无预声明）
+fp_g: t.CFunc[t.CInt32, t.CInt32] = double_val
+fptab: t.CArrayN[t.CFunc[t.CInt32, t.CInt32], 2] = \
+    [double_val, triple_val]
+
 def abs_val(v: t.CInt32) -> t.CInt32:
     if v < 0:
         return -v
@@ -304,7 +309,39 @@ def main() -> t.CInt32:
     # （va_probe 内部另打印 "va args 30 400 yo"）
     stdio.printf("va ret %d\n", va_probe(7, 30, 400, "yo"))  # 437
 
+    # t.CFunc：函数指针（赋值/形参/返回/数组/间接调用）
+    stdio.printf("fp %d %d %d %d %d\n",
+                 fp_local(21), fp_g(10), fptab[0](4), fptab[1](4),
+                 fp_apply(double_val, 5))                     # 62 20 8 12 10
+    stdio.printf("fpret %d %d\n",
+                 fp_get(0)(3), fp_get(1)(3))                  # 6 9
+
     return 0
+
+
+def double_val(x: t.CInt32) -> t.CInt32:
+    return x * 2
+
+
+def triple_val(x: t.CInt32) -> t.CInt32:
+    return x * 3
+
+
+def fp_local(x: t.CInt32) -> t.CInt32:
+    # 局部函数指针 + 全局函数指针混用：fp(x) + fp_g(x//2)
+    fp: t.CFunc[t.CInt32, t.CInt32] = double_val
+    return fp(x) + fp_g(x // 2)        # fp_local(21) = 42 + 20 = 62
+
+
+def fp_apply(f: t.CFunc[t.CInt32, t.CInt32],
+             x: t.CInt32) -> t.CInt32:
+    return f(x)
+
+
+def fp_get(which: t.CInt32) -> t.CFunc[t.CInt32, t.CInt32]:
+    if which == 0:
+        return double_val
+    return triple_val
 
 
 def bool_combo(a: t.CInt32, b: t.CInt32,

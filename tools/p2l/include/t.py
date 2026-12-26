@@ -54,4 +54,10 @@ class CArrayN[T, N]:
     pass
 
 
+# t.CFunc[ret, a1, ...] -> ret(*)(a1, ...) 函数指针；
+# 末尾 ... 表变参（t.CFunc[t.CInt32, t.CCharPtr, ...]）。
+class CFunc[*Ts]:
+    pass
+
+
 TYPE_CHECKING = False   # if t.TYPE_CHECKING: ... -> 转译期跳过（类型检查专用）

@@ -240,6 +240,12 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
                                    # LLVM 类型必须一致，否则报错）
 ```
 
+- **模块级变量按源码顺序处理，无前向引用**：`main` 里用到的全局
+  必须在 `main` 定义之前声明（`undeclared variable`），与 C 的
+  "先声明后使用"一致但比 C 严格——C 允许文件级前向声明，P2L
+  没有独立的 extern 声明位置（`.pyi` 里的 extern 变量除外）。
+  函数不受此限（`predeclare` 预扫描全部 def）
+
 - 类型：`t.CInt8/16/32/64`、`t.CUInt8/16/32/64`、`t.CChar`、`t.CShort`、
   `t.CInt`、`t.CLong`、`t.CLongLong`、`t.CUChar`、`t.CUShort`、`t.CUInt`、
   `t.CULong`、`t.CULongLong`、`t.CFloat`、`t.CDouble`，`| t.CPtr` 加指针
@@ -294,6 +300,18 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
   **值**，不可下标。先转元素指针：`e: t.CPtr[T] = p`
   （指针互转 bitcast，C 里对应 `(T*)p`），或利用行衰变
   `mat[i]`（得 `T*`）
+- **`t.CFunc[ret, a1, ...]` = 函数指针** `ret(*)(a1, ...)`：
+  首元素是返回类型，其余是形参（数组形参衰变为指针、void 形参
+  报错）；末尾 `...` 表变参（`t.CFunc[t.CInt32, t.CCharPtr, ...]`）。
+  函数名在表达式位即函数指针值（`ir.Function`），可赋给
+  `t.CFunc` 变量/形参/返回值、进 `t.CArrayN[t.CFunc[...], N]`
+  数组；`fp(args)`/`tab[i](args)`/`get_fp()(args)` 均为间接调用，
+  元数检查+实参 coerce 与具名调用一致，变参尾部直传。
+  边界：全局/数组常量初始化要求**签名完全一致**（常量不能
+  bitcast）；局部赋值/传参/返回走 bitcast，签名不一致静默转
+  （同 C 不兼容指针转换的 UB）；`fp == 0`/`fp != NULL` 可用；
+  对非函数指针变量 `x()` 报 `x is not a function`（不再落到
+  ext_decl 生成幽灵符号）
 - **数组全局**：模块级 `t.CArrayN` -> LLVM global `[N x T]`，
   `c.Const` 组合落 `.rodata`；`.pyi` extern 数组声明同样支持
 - 模块级初始化必须是常量；**数组名/字符串等变量值不能作模块级
@@ -363,7 +381,8 @@ def add(a: t.CInt32, b: t.CInt32) -> t.CInt32:   # 位置参数，需类型注�
 | `a+b a-b a*b a/b a%b a<<b a>>b a&b a\|b a^b` | 二元，int/float 分派；**指针算术**：`p+n`/`n+p`/`p-n` 按 pointee 大小 GEP（`p+1` 前进一个元素，等价 `p[1]` 的地址），`p-q` 得元素个数差（ptrdiff，有符号）；`p+=n`/`p-=n` 同理；`p+n` 的 n 会 coerce 到 i32 |
 | `a<b a<=b a>b a>=b a==b a!=b` | 比较，支持链式 `1<x<10`；**指针 vs 整型常量 0** 按 `(T*)0` 转换（`p == NULL` 可用，NULL 见 `constant.pyi`）；指针 vs 变量仍报类型错误 |
 | `a is b` `a is not b` | 身份比较：指针按地址相等（`p is None`/`p is not None` 即 null 判断）；int/float 无对象身份，退化为 ==/!= |
-| `f(args)` `mod.f(args)` | 调用；外部函数自动 `declare i32 @f(...)` |
+| `f(args)` `mod.f(args)` `fp(args)` `tab[i](args)` | 调用；`fp` 为 `t.CFunc` 函数指针变量时是**间接调用**（签名取自指针类型，做元数检查+实参 coerce；变参 `...` 尾部直传）；外部函数自动 `declare i32 @f(...)` |
+| `fname` / `mod.fname`（表达式位） | **函数名作为值** = 函数指针（`ir.Function` 即 `ret(*)(args)` 值）；可赋给 `t.CFunc` 变量/形参/返回值、放进函数指针数组；变量遮蔽同名函数 |
 | `and` `or` | ✓ 短路（and→b if a else False；or→True if a else b），链式左结合 |
 | `a if c else b` | ✓ 三元；**分支求值**（两臂只执行一边），phi 汇合；两臂类型按 `_common_ty` 统一，可嵌套 |
 | f-string、列表/元组/字典 | ✗ |

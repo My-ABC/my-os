@@ -222,6 +222,32 @@ def ir_type_sign(ann: ast.expr | None,
         base, sign = ty, s
 
     for p in _flat_or(ann):
+        # t.CFunc[ret, a1, ...] / t.CFunc[ret, a1, ...，...] ->
+        # ret(*)(a1, ...) 函数指针（本身就是指针类型，可再叠 | t.CPtr
+        # 得函数指针的指针）。形参按 C 规则：数组衰变、void/函数
+        # 类型非法；末尾 ... 表示变参（同 C 的 , ...）。
+        if _is_t_sub(p, ('CFunc',)):
+            sl = p.slice
+            elts = list(sl.elts) if isinstance(sl, ast.Tuple) else [sl]
+            if not elts:
+                raise ValueError('t.CFunc needs a return type')
+            ret, rsign = ir_type_sign(elts[0], gen)
+            args: list[ir.Type] = []
+            var_arg = False
+            for e in elts[1:]:
+                if isinstance(e, ast.Constant) and e.value is Ellipsis:
+                    var_arg = True
+                    continue
+                at, _ = ir_type_sign(e, gen)
+                if isinstance(at, ir.ArrayType):
+                    at = ir.PointerType(at.element)   # 数组形参衰变
+                if isinstance(at, ir.VoidType):
+                    raise ValueError(
+                        'invalid t.CFunc parameter type')
+                args.append(at)
+            set_base(ir.PointerType(
+                ir.FunctionType(ret, args, var_arg=var_arg)), rsign)
+            continue
         # t.CPtr[T] -> T*；t.CArray[T] -> T*（C 形参 decay 语义）；
         # t.CArrayN[T, N] -> [N x T]
         if _is_t_sub(p, ('CPtr', 'CArray', 'CArrayN')):
@@ -282,7 +308,7 @@ def ir_type_sign(ann: ast.expr | None,
             # char* 别名 = t.CChar | t.CPtr（i8*）；可继续叠 CPtr -> char**
             set_base(ir.IntType(8), False)
             n_ptr += 1
-        elif name in ('CArray', 'CArrayN'):
+        elif name in ('CArray', 'CArrayN', 'CFunc'):
             raise ValueError(
                 f't.{name} needs a type subscript '
                 f'(t.{name}[T] / t.{name}[T, N])')

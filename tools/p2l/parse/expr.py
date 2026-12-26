@@ -42,6 +42,32 @@ def _mod_prefix(path: str, gen: 'GeneratorLLVM') -> str | None:
     return None
 
 
+def _func_of_name(name: str, gen: 'GeneratorLLVM') -> ir.Function | None:
+    # 函数名作为值（函数指针）：本地定义 > from-import > 符号去重表 >
+    # 惰性外部声明。ir.Function 本身就是函数指针值。
+    return (gen.funcs.get(name) or gen.imported_funcs.get(name)
+            or gen.sym_funcs.get(name) or gen.ext.get(name))
+
+
+def func_value(node: ast.expr,
+               gen: 'GeneratorLLVM') -> ir.Function | None:
+    # 表达式 -> 函数值；Name / m.f（本地模块 typed declare 或
+    # 未解析模块的外部符号）。不支持的形态返回 None。
+    if isinstance(node, ast.Name):
+        return _func_of_name(node.id, gen)
+    if isinstance(node, ast.Attribute):
+        path = _qual_path(node, gen)
+        if path is not None:
+            fn = gen.qual_funcs.get(path)
+            if fn is not None:
+                return fn
+            if _mod_prefix(path, gen) is None:
+                # 未解析模块（stdio 等）：m.f -> 外部符号 f，
+                # 与 m.f() 直接调用的 ext_decl 路径一致
+                return ext_decl(node.attr, gen)
+    return None
+
+
 def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
     if isinstance(node, ast.Starred):
         raise ValueError('line %d: *p dereference is not supported; '
@@ -60,8 +86,17 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
     if isinstance(node, ast.Name):
         if node.id in gen.macros:
             return ir.Constant(I32, gen.macros[node.id])
+        try:
+            ptr = gen._lookup(node.id)
+        except ValueError:
+            # 非变量：函数名作为值 -> 函数指针（ir.Function）；
+            # 模块级 init 也走这里（无 builder 也能取函数值）
+            fn = _func_of_name(node.id, gen)
+            if fn is None:
+                raise
+            gen.mark(fn, gen.func_sign.get(node.id, False))
+            return fn
         assert gen.builder is not None
-        ptr = gen._lookup(node.id)
         pt = ptr.type.pointee
         if isinstance(pt, ir.ArrayType):
             # 数组名在表达式上下文衰变为首元素指针（C 语义）
@@ -109,11 +144,18 @@ def emit(node: ast.expr, gen: 'GeneratorLLVM') -> ir.Value:
                     v = gen.builder.load(g)
                 gen.mark(v, gen.qual_signs.get(path, False))
                 return v
+            fn = gen.qual_funcs.get(path)
+            if fn is not None:
+                # m.f 作为值 -> 函数指针
+                gen.mark(fn, gen.func_sign.get(path, False))
+                return fn
             pre = _mod_prefix(path, gen)
             if pre is not None:
                 raise ValueError(
                     f"module '{pre}' has no name "
                     f"'{path[len(pre) + 1:]}'")
+            # 未解析模块的 m.f -> 外部函数符号 f（同 m.f() 调用路径）
+            return ext_decl(node.attr, gen)
         raise ValueError(f'unsupported expr: {ast.dump(node)}')
     if isinstance(node, ast.IfExp):
         from parse import ifexp   # 延迟导入避免 expr<->ifexp 循环
@@ -705,10 +747,17 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     battr = _builtin_attr(node.func)
     if battr is not None:
         return _builtin_call(battr, node, gen)
+    # 间接调用：func 位置是函数指针（变量/下标/表达式结果）
+    fval = _call_target_value(node.func, gen)
+    if fval is not None:
+        return _indirect_call(node, fval, gen)
     # 普通调用
     func = node.func
     if isinstance(func, ast.Name):
         fname = func.id
+        if any(func.id in s for s in gen.vars):
+            # 变量名不是函数：避免落到 ext_decl 生成幽灵外部符号
+            raise ValueError(f'{func.id} is not a function')
     elif isinstance(func, ast.Attribute):
         # m.f() / a.b.f()：本地模块有 typed declare 用全限定名；
         # 已解析模块的未知属性报错；未解析模块（stdio 等）剥前缀走 ext
@@ -760,6 +809,69 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
         args = pos_args
     res = gen.builder.call(fn, args, '')
     gen.mark(res, gen.func_sign.get(fname, False))
+    return res
+
+
+def _funcptr_ty(v: ir.Value) -> ir.FunctionType | None:
+    # 值类型是 ret(*)(args) -> FunctionType；否则 None
+    t = v.type
+    if isinstance(t, ir.PointerType) \
+            and isinstance(t.pointee, ir.FunctionType):
+        return t.pointee
+    return None
+
+
+def _call_target_value(func: ast.expr,
+                       gen: 'GeneratorLLVM') -> ir.Value | None:
+    # 判定调用目标 func 是否为函数指针；是则返回其值，否则 None
+    # 交回普通调用路径。Name/Attribute 优先按直接调用处理，
+    # 只有确认是函数指针类型的变量才截获。
+    if isinstance(func, ast.Name):
+        for scope in reversed(gen.vars):
+            if func.id in scope:
+                slot = scope[func.id]
+                pt = slot.type.pointee
+                if isinstance(pt, ir.PointerType) \
+                        and isinstance(pt.pointee, ir.FunctionType):
+                    assert gen.builder is not None
+                    v = gen.builder.load(slot)
+                    gen.mark(v, gen.name_sign(func.id))
+                    return v
+                return None          # 普通变量 -> 非函数指针
+        return None                  # 非变量 -> 函数名走原路径
+    if isinstance(func, ast.Attribute):
+        return None                  # m.f() 走直接调用路径
+    # 任意表达式：fp[i]() / get_fp()() / (a if c else b)()
+    v = emit(func, gen)
+    if _funcptr_ty(v) is not None:
+        return v
+    raise ValueError(f'unsupported call target: {ast.dump(func)}')
+
+
+def _indirect_call(node: ast.Call, fval: ir.Value,
+                   gen: 'GeneratorLLVM') -> ir.Value:
+    # 通过函数指针值间接调用；签名取自指针类型本身，
+    # 做与具名调用相同的元数检查 + 实参 coerce
+    assert gen.builder is not None
+    fty = _funcptr_ty(fval)
+    assert fty is not None
+    if node.keywords:
+        raise ValueError('function pointer call: keyword arguments '
+                         'need a named signature')
+    pos_args = [_arg_value(a, gen) for a in node.args]
+    sig = fty.args
+    nfix = len(sig)
+    if len(pos_args) < nfix \
+            or (len(pos_args) != nfix and not fty.var_arg):
+        raise ValueError(
+            f'function pointer call: expected {nfix} argument(s), '
+            f'got {len(pos_args)}')
+    args = [gen.coerce(a, t) for a, t in zip(pos_args, sig)]
+    if fty.var_arg:
+        # 变参函数指针：固定参数 coerce，尾部实参按原类型直传
+        args += pos_args[nfix:]
+    res = gen.builder.call(fval, args, '')
+    gen.mark(res, gen.sign_of(fval))
     return res
 
 

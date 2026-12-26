@@ -36,6 +36,17 @@ def _elem_const(e, ty: ir.Type, gen):
         raise ValueError('bad unary op in array init')
     if isinstance(e, ast.Name) and gen is not None and e.id in gen.macros:
         e = ast.Constant(value=gen.macros[e.id])
+    if isinstance(ty, ir.PointerType) \
+            and isinstance(ty.pointee, ir.FunctionType):
+        # 函数指针元素：函数名 -> ir.Function（常量初始化器）；
+        # 签名必须完全一致（常量不能 bitcast）
+        fn = expr.func_value(e, gen)
+        if fn is not None:
+            if fn.type == ty:
+                return fn
+            raise ValueError(
+                'line %d: function pointer init signature mismatch'
+                % e.lineno)
     if isinstance(e, ast.Constant):
         v = e.value
         if isinstance(v, bool) or (isinstance(v, int)
@@ -203,9 +214,23 @@ def visit(node: ast.AnnAssign, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
                 init = _array_init(node.value, ty, gen)
             else:
                 v = expr.emit(node.value, gen)
-                if not isinstance(v, ir.Constant):
+                if isinstance(ty, ir.PointerType) \
+                        and isinstance(ty.pointee, ir.FunctionType):
+                    # 函数指针全局：初值 = 签名一致的函数，或常量 0
+                    if isinstance(v, ir.Function) and v.type == ty:
+                        init = v
+                    elif isinstance(v, ir.Constant) \
+                            and isinstance(v.type, ir.IntType) \
+                            and v.constant == 0:
+                        init = ir.Constant(ty, None)
+                    else:
+                        raise ValueError(
+                            'line %d: function pointer init needs a '
+                            'function with matching signature or 0'
+                            % node.lineno)
+                elif not isinstance(v, ir.Constant):
                     raise ValueError('module-level init must be constant')
-                if isinstance(ty, ir.PointerType):
+                elif isinstance(ty, ir.PointerType):
                     # 指针全局只能由常量 0（NULL）初始化
                     if isinstance(v.type, ir.IntType) and v.constant == 0:
                         init = ir.Constant(ty, None)
