@@ -270,6 +270,32 @@ def ir_type_sign(ann: ast.expr | None,
                            if isinstance(inner, ir.VoidType) else inner)
                 set_base(ir.PointerType(pointee), isign)
             continue
+        # list[T] -> T*；list[T, N] -> [N x T]
+        # （Python 注解风格的 C 数组别名，对标 t.CArray[T] /
+        # t.CArrayN[T, N]；list[T,] 单元素元组按 list[T] 处理）
+        if (isinstance(p, ast.Subscript)
+                and isinstance(p.value, ast.Name)
+                and p.value.id == 'list'):
+            sl = p.slice
+            elts = (list(sl.elts) if isinstance(sl, ast.Tuple)
+                    else [sl])
+            if len(elts) == 2:
+                inner, isign = ir_type_sign(elts[0], gen)
+                if isinstance(inner, ir.VoidType):
+                    raise ValueError('array of void')
+                cnt = _count_const(elts[1], gen)
+                if cnt <= 0:
+                    raise ValueError('array size must be positive')
+                set_base(ir.ArrayType(inner, cnt), isign)
+            elif len(elts) == 1:
+                inner, isign = ir_type_sign(elts[0], gen)
+                # void* 目标 LLVM 用 i8*
+                pointee = (ir.IntType(8)
+                           if isinstance(inner, ir.VoidType) else inner)
+                set_base(ir.PointerType(pointee), isign)
+            else:
+                raise ValueError('list[] takes [T] or [T, N]')
+            continue
         if _is_c_const(p):
             # const 限定词在指针/数组目标上无类型效果（quals 应已
             # 被 split_quals 剥掉；嵌套 slice 内递归到达时透明处理）

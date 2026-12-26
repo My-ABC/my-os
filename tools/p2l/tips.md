@@ -254,6 +254,15 @@ x: t.CInt32 = expr                 # 重复注解 -> 赋值（同作用域内，
   可与 `|` 链/`t.CPtr` 组合（`x: int | t.CPtr` = `int*`），
   `c.sizeof(int)`/`c.cast[int](x)` 同样可用；别名只在**注解**里
   生效，表达式里的 `int`/`float` 仍是普通名字
+- **`list[T]` / `list[T, N]`**：Python 注解风格的 C 数组别名——
+  `list[T]` = `T*`（对标 `t.CArray[T]`）、`list[T, N]` = `T[N]`
+  （对标 `t.CArrayN[T, N]`，N 规则相同：整数字面量/`c.Define`/
+  常量表达式）；可嵌套（`list[list[t.CInt32, 2], 2]`）、可与
+  `| t.CPtr` 组合（`list[T,N] | t.CPtr` = `T(*)[N]`）。
+  `list[T,]` 单元素元组按 `list[T]` 处理；裸 `list`（无下标）
+  和 `str`/`dict`/`tuple` 不是类型名，报错。
+  注意 PEP 585 的 `list` 只收单个类型参数——`list[T, N]`
+  是 p2l 扩展，Pylance 可能对双参形式报类型错误（不影响转译）
 - `t.CVoid`：仅作返回注解（`-> t.CVoid` 等价于省略）；
   `t.CVoid | t.CPtr` = `void*`（LLVM `i8*`），可继续叠 `CPtr` 得 `void**`
 - **裸 `t.CPtr` = `void*`**（`i8*`）；`t.CPtr | t.CPtr` = `void**`
