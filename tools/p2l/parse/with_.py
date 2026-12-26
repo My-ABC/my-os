@@ -1,7 +1,7 @@
 import ast
 from typing import TYPE_CHECKING
 
-from parse import label
+from parse import for_, label
 from parse.if_ import _body
 
 if TYPE_CHECKING:
@@ -19,6 +19,15 @@ def visit(node: ast.With, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         # with c.Setlabel("x"): ... -> 定义标签 x，块体带作用域
         label.define(label.label_name(ctx), gen)
         _body(node.body, gen)
+        return gen
+    if item.optional_vars is None \
+            and isinstance(ctx, ast.Call) \
+            and isinstance(ctx.func, ast.Attribute) \
+            and ctx.func.attr == 'For' \
+            and isinstance(ctx.func.value, ast.Name) \
+            and ctx.func.value.id == 'c':
+        # with c.For(cond, incr): ... -> C for 的 cond/incr 段
+        for_.cfor(ctx, node.body, gen)
         return gen
     if item.optional_vars is not None or not (
             isinstance(ctx, ast.Call)

@@ -3,7 +3,7 @@ import sys
 from typing import TYPE_CHECKING
 from llvmlite import ir
 
-from parse.expr import emit
+from parse.expr import emit, to_bool
 from parse.if_ import _body
 
 if TYPE_CHECKING:
@@ -90,3 +90,41 @@ def visit(node: ast.For, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
 
     gen.builder.position_at_end(end_bb)
     return gen
+
+
+def cfor(call: ast.Call, body: list[ast.stmt],
+         gen: 'GeneratorLLVM') -> None:
+    # with c.For(cond, incr): ... -> C for 的 cond/incr 段；
+    # init 写在 with 前的普通赋值语句（with item 只能是表达式）。
+    # 等价 while：cond -> body -> incr -> cond；
+    # continue 跳 incr（同 C for），break 去 end。
+    # incr 是任意表达式，惯用 c.right_add(i)/c.left_add(i)（i++/++i）。
+    if call.keywords or len(call.args) != 2:
+        raise ValueError('c.For takes (cond, incr)')
+    if gen.builder is None or not gen.in_func:
+        raise ValueError('c.For is only supported inside functions')
+    fn = gen.builder.function
+    cond_bb = fn.append_basic_block('cfor.cond')
+    body_bb = fn.append_basic_block('cfor.body')
+    incr_bb = fn.append_basic_block('cfor.incr')
+    end_bb = fn.append_basic_block('cfor.end')
+
+    gen.builder.branch(cond_bb)
+    gen.builder.position_at_end(cond_bb)
+    cond = to_bool(emit(call.args[0], gen), gen)
+    gen.builder.cbranch(cond, body_bb, end_bb)
+
+    gen.loops.append((incr_bb, end_bb))
+    gen.breaks.append(end_bb)
+    gen.builder.position_at_end(body_bb)
+    _body(body, gen)
+    gen.loops.pop()
+    gen.breaks.pop()
+    if not gen.builder.block.is_terminated:
+        gen.builder.branch(incr_bb)
+
+    gen.builder.position_at_end(incr_bb)
+    emit(call.args[1], gen)          # incr 值丢弃
+    gen.builder.branch(cond_bb)
+
+    gen.builder.position_at_end(end_bb)

@@ -103,6 +103,41 @@ def main() -> t.CInt32:
         fsum += fi
     stdio.printf("for rev sum = %d\n", fsum)
 
+    # with c.For(cond, incr)：C for 的 cond/incr 段；init 在前、
+    # incr 用 c.right_add/left_add（i++/++i），continue 跳 incr
+    ci: t.CInt32 = 0
+    csum: t.CInt32 = 0
+    with c.For(ci < 5, c.right_add(ci)):
+        csum += ci
+    stdio.printf("cfor sum 0..4 = %d\n", csum)      # 10
+    ci = 0
+    cn: t.CInt32 = 0
+    with c.For(ci < 10, c.left_add(ci)):
+        if ci % 2 == 0:
+            continue
+        cn += 1
+    stdio.printf("cfor odd count = %d\n", cn)      # 5
+
+    # 嵌套 c.For：内层 continue/break 只作用于内层循环
+    ni: t.CInt32 = 0
+    nj: t.CInt32 = 0
+    ntot: t.CInt32 = 0
+    with c.For(ni < 3, c.right_add(ni)):
+        nj = 0
+        with c.For(nj < 5, c.right_add(nj)):
+            if nj == 2:
+                continue
+            if ni == 1 and nj == 4:
+                break
+            ntot += 1
+    stdio.printf("cfor nested tot = %d\n", ntot)   # 11
+    # for(;;) 形态：常量 cond + break
+    fc: t.CInt32 = 0
+    with c.For(1, c.right_add(fc)):
+        if fc >= 7:
+            break
+    stdio.printf("cfor forever fc = %d\n", fc)     # 7
+
     # 三元 a if c else b：臂可为调用/嵌套
     t1: t.CInt32 = abs_val(z) if z >= 0 else -z
     stdio.printf("ternary abs(z) = %d\n", t1)
@@ -349,10 +384,10 @@ def va_probe(first: int, *args) -> t.CInt32:
     ap: builtin.va_list
     ap2: builtin.va_list
     builtin.va_start(ap, first)
-    builtin.va_copy(ap2, ap)
-    a: int = builtin.va_arg(ap, int)
-    b: int = builtin.va_arg[t.CInt32](ap2)
-    s: t.CCharPtr = builtin.va_arg(ap2, t.CCharPtr)
+    a: int = builtin.va_arg(ap, int)       # ap 读 30，游标 -> 400
+    builtin.va_copy(ap2, ap)               # ap2 从 400 起独立游标
+    b: int = builtin.va_arg[t.CInt32](ap2) # ap2 读 400
+    s: t.CCharPtr = builtin.va_arg(ap2, t.CCharPtr)  # ap2 读 "yo"
     builtin.va_end(ap)
     builtin.va_end(ap2)
     stdio.printf("va args %d %d %s\n", a, b, s)

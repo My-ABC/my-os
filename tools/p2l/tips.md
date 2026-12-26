@@ -653,6 +653,35 @@ for i in range(9, 0, -1):    # 9..1（负 step 自动反向）
 - 嵌套 `for` 复用外层循环变量名会打 `[P2L Warning]`——内层会
   覆盖外层计数器（C/Python 同名绑定语义，通常是笔误）
 
+### `with c.For(cond, incr)`：C `for` 的 cond/incr 段
+
+`for x in range()` 覆盖不了任意条件/步进的 C `for` 时，用
+`with c.For`——init 写在 `with` 前的普通赋值，cond/incr 是表达式：
+
+```python
+i: t.CInt32 = 0
+s: t.CInt32 = 0
+with c.For(i < 5, c.right_add(i)):   # = for (; i < 5; i++)
+    s += i
+# for (; i < n; i += 2) 写成 incr=c.left_add 不行（那是 ++i）；
+# 任意副作用表达式都可：c.For(k < 8, step(c.getadr(k)))
+```
+
+- incr 惯用 `c.right_add(i)`/`c.left_add(i)`（`i++`/`++i`，返回值
+  丢弃）；也可是任意表达式（函数调用等副作用）
+- `continue` 先跑 incr 再判 cond（同 C for）；`break` 直接退出。
+  注意与 `for x in range()` 的 `continue`（跳下一元素）路径不同
+  但各自正确——从 Python for 迁移时别混淆
+- init 必须写在 `with` 前的普通赋值：`with` item 在 Python AST 里
+  只能是表达式、不能是赋值语句，这是语法限制而非设计选择
+  （C99 `for (int i = 0; ...)` 的等价形态 = 外面声明 + `with` 体）
+- cond 可为常量：`with c.For(1, c.right_add(n))` + `break` 即
+  C `for (;;)` 形态
+- 嵌套/混合：`gen.loops`/`gen.breaks` 是栈，`continue`/`break`
+  只作用于最内层循环——`while` 里套 `c.For` 时 `continue` 跳
+  c.For 的 incr（不是 while 的 cond），与 C 一致
+- 仅函数内、恰好 2 个位置实参、不支持 `as` 目标/关键字实参
+
 ## `match` 语句（= C `switch`）
 
 借 Python `match`/`case` 语法实现 C switch，仅函数内，主题必须是

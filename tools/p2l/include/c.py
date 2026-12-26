@@ -93,3 +93,15 @@ class scope:
 
     def __exit__(self, *args):
         return False
+
+
+class For:
+    # with c.For(cond, incr): ... -> C for 的 cond/incr 段
+    # （init 写在 with 前的普通赋值；incr 用 c.right_add(i) 等表达式）
+    def __init__(self, *args: Any) -> None: ...
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
