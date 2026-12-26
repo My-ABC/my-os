@@ -38,6 +38,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.func_params: dict[str, list[str]] = {}  # 函数形参名（kwargs 用）
         self.imported_names: dict[str, str] = {}     # from-import 绑定的裸名 -> 来源模块
         self.ext: dict[str, ir.Function] = {}        # 外部声明（vararg）
+        self.va_intr: dict[str, ir.Function] = {}    # llvm.va_* intrinsic 声明
         self.vars: list[dict[str, ir.Value]] = [{}]  # 作用域栈，值为 alloca/global 指针
         self.signs: list[dict[str, bool]] = [{}]     # 与 vars 平行：变量是否无符号
         self.vtypes: list[dict[str, ir.Type]] = [{}] # 与 vars 平行：声明的 LLVM 类型
@@ -48,6 +49,7 @@ class GeneratorLLVM(ast.NodeVisitor):
         self.func_sign: dict[str, bool] = {}         # 函数返回值是否无符号
         self.builder: ir.IRBuilder | None = None
         self.in_func = False
+        self.cur_func: str = ''                    # 当前函数名（va_start last 检查用）
         self.ret_ty = I32
         self.ret_void = False
         self._str_id = 0

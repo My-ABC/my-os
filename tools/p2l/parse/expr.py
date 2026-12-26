@@ -458,7 +458,7 @@ def _looks_like_type(node: ast.expr) -> bool:
         return node.id in ctype.PY_ALIASES
     if isinstance(node, ast.Attribute):
         return isinstance(node.value, ast.Name) \
-            and node.value.id in ('t', 'c')
+            and node.value.id in ('t', 'c', 'builtin')
     if isinstance(node, ast.Subscript):
         return _looks_like_type(node.value)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
@@ -504,6 +504,14 @@ def _asm_attr(func: ast.expr) -> str | None:
     return None
 
 
+def _builtin_attr(func: ast.expr) -> str | None:
+    if (isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == 'builtin'):
+        return func.attr
+    return None
+
+
 _ASM_BUILTINS = {'cli', 'sti'}
 
 
@@ -518,6 +526,121 @@ def _asm_call(attr: str, node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
         ir.FunctionType(ir.VoidType(), []), attr, '', side_effect=True)
     gen.builder.call(a, [])
     return ir.Constant(I32, 0)   # void：占位值，语句位被丢弃
+
+
+def _va_intrinsic(name: str, gen: 'GeneratorLLVM') -> ir.Function:
+    # llvm.va_start/va_end：declare void @llvm.va_*(i8*)
+    if name not in gen.va_intr:
+        fty = ir.FunctionType(ir.VoidType(), [ir.PointerType(I8)])
+        gen.va_intr[name] = ir.Function(gen.module, fty, name)
+    return gen.va_intr[name]
+
+
+def _va_lvalue(ap: ast.expr, what: str,
+               gen: 'GeneratorLLVM') -> ir.Value:
+    # va_* 的 ap/dst 必须是 lvalue（游标要写回）
+    if not isinstance(ap, (ast.Name, ast.Subscript, ast.Attribute)):
+        raise ValueError(f'builtin.{what}: ap must be an lvalue')
+    return gen.lvalue_ptr(ap)
+
+
+def _va_list_addr(ap: ast.expr, what: str,
+                  gen: 'GeneratorLLVM') -> ir.Value:
+    # va_list 变量（i8* alloca/全局）的地址，位转 i8* 供 intrinsic
+    assert gen.builder is not None
+    return gen.builder.bitcast(_va_lvalue(ap, what, gen),
+                               ir.PointerType(I8))
+
+
+def _va_start(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
+    # builtin.va_start(ap, last)：i386 上 last 忽略；
+    # llvm.va_start(&ap) 把首个变参栈地址写进 ap
+    if node.keywords or len(node.args) != 2:
+        raise ValueError('builtin.va_start takes (ap, last)')
+    # last 必须是当前函数最后一个固定形参名（C 语义；
+    # i386 llvm.va_start 本身不用它，仅作检查）
+    last = node.args[1]
+    params = gen.func_params.get(gen.cur_func, [])
+    if not isinstance(last, ast.Name) or not params \
+            or last.id != params[-1]:
+        raise ValueError(
+            'builtin.va_start: last must be the last named '
+            'parameter'
+            + (f' ({params[-1]!r})' if params else ''))
+    assert gen.builder is not None
+    gen.builder.call(_va_intrinsic('llvm.va_start', gen),
+                     [_va_list_addr(node.args[0], 'va_start', gen)])
+    return ir.Constant(I32, 0)
+
+
+def _va_end(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
+    if node.keywords or len(node.args) != 1:
+        raise ValueError('builtin.va_end takes (ap)')
+    assert gen.builder is not None
+    gen.builder.call(_va_intrinsic('llvm.va_end', gen),
+                     [_va_list_addr(node.args[0], 'va_end', gen)])
+    return ir.Constant(I32, 0)
+
+
+def _va_copy(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
+    # builtin.va_copy(dst, src)：va_list 是 i8* 游标，按值拷贝
+    if node.keywords or len(node.args) != 2:
+        raise ValueError('builtin.va_copy takes (dst, src)')
+    assert gen.builder is not None
+    gen.builder.store(emit(node.args[1], gen),
+                      _va_lvalue(node.args[0], 'va_copy', gen))
+    return ir.Constant(I32, 0)
+
+
+def _va_arg(ap: ast.expr, ty_ann: ast.expr,
+            gen: 'GeneratorLLVM') -> ir.Value:
+    # builtin.va_arg(ap, T) / builtin.va_arg[T](ap)：
+    # i386 cdecl 变参全在栈上 —— ap 是 i8* 游标，
+    # load 当前值 -> 按 T 位转 load -> 游标 += sizeof(T)
+    ty, sign = ctype.ir_type_sign(ty_ann, gen)
+    if isinstance(ty, ir.VoidType):
+        raise ValueError('builtin.va_arg: void has no size')
+    if isinstance(ty, ir.IntType) and ty.width < 32:
+        # C default argument promotion：char/short 实参按 int 传，
+        # va_arg 必须按 >=4 字节类型读，否则游标错位
+        raise ValueError(
+            'builtin.va_arg: narrow int promoted to int; '
+            'use t.CInt32 or wider')
+    if isinstance(ty, ir.IntType):
+        size = ty.width // 8
+    elif isinstance(ty, ir.PointerType):
+        size = 4
+    elif isinstance(ty, ir.FloatType):
+        size = 4
+    elif isinstance(ty, ir.DoubleType):
+        size = 8
+    else:
+        raise ValueError(f'builtin.va_arg: unsupported type {ty}')
+    assert gen.builder is not None
+    slot = _va_lvalue(ap, 'va_arg', gen)   # i8**（va_list 变量）
+    cur = gen.builder.load(slot)       # i8*
+    v = gen.builder.load(
+        gen.builder.bitcast(cur, ir.PointerType(ty)))
+    gen.builder.store(
+        gen.builder.gep(cur, [ir.Constant(I32, size)]), slot)
+    gen.mark(v, sign)
+    return v
+
+
+def _builtin_call(attr: str, node: ast.Call,
+                  gen: 'GeneratorLLVM') -> ir.Value:
+    if attr == 'va_start':
+        return _va_start(node, gen)
+    if attr == 'va_end':
+        return _va_end(node, gen)
+    if attr == 'va_copy':
+        return _va_copy(node, gen)
+    if attr == 'va_arg':
+        if node.keywords or len(node.args) != 2:
+            raise ValueError(
+                'builtin.va_arg takes (ap, type) or va_arg[T](ap)')
+        return _va_arg(node.args[0], node.args[1], gen)
+    raise ValueError(f'builtin.{attr} not implemented yet')
 
 
 def _cast(ann: ast.expr, node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
@@ -536,8 +659,16 @@ def _cast(ann: ast.expr, node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
 
 def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     assert gen.builder is not None
-    # c.cast[T](x) -> (T)x：func 是 Subscript，先于 _c_attr 分派
     f = node.func
+    # builtin.va_arg[T](ap)：func 是 Subscript，先于属性分派
+    if isinstance(f, ast.Subscript) and isinstance(f.value, ast.Attribute) \
+            and f.value.attr == 'va_arg' \
+            and isinstance(f.value.value, ast.Name) \
+            and f.value.value.id == 'builtin':
+        if node.keywords or len(node.args) != 1:
+            raise ValueError('builtin.va_arg[T] takes exactly one argument')
+        return _va_arg(node.args[0], f.slice, gen)
+    # c.cast[T](x) -> (T)x：func 是 Subscript，先于 _c_attr 分派
     if isinstance(f, ast.Subscript) and isinstance(f.value, ast.Attribute) \
             and f.value.attr == 'cast' \
             and isinstance(f.value.value, ast.Name) \
@@ -571,6 +702,9 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
     aattr = _asm_attr(node.func)
     if aattr is not None:
         return _asm_call(aattr, node, gen)
+    battr = _builtin_attr(node.func)
+    if battr is not None:
+        return _builtin_call(battr, node, gen)
     # 普通调用
     func = node.func
     if isinstance(func, ast.Name):
@@ -603,12 +737,20 @@ def call(node: ast.Call, gen: 'GeneratorLLVM') -> ir.Value:
             args = _apply_kwargs(fname, pos_args, node.keywords,
                                  gen.func_params.get(fname, []), gen)
         else:
-            if len(pos_args) != len(sig):
+            vararg = fn.function_type.var_arg
+            nfix = len(sig)
+            if len(pos_args) < nfix \
+                    or (len(pos_args) != nfix and not vararg):
                 raise ValueError(
-                    f'{fname}: expected {len(sig)} argument(s), '
+                    f'{fname}: expected {nfix} argument(s), '
                     f'got {len(pos_args)}')
             args = pos_args
-        args = [gen.coerce(a, t) for a, t in zip(args, sig)]
+        fixed = [gen.coerce(a, t)
+                 for a, t in zip(args, sig)]
+        # 变参函数：固定参数 coerce，尾部实参按原类型直传
+        # （i386 cdecl 全栈传参，va_arg 按声明类型读栈槽）
+        args = fixed + (args[len(sig):] if fn.function_type.var_arg
+                        else [])
     else:
         if node.keywords:
             raise ValueError(

@@ -1,4 +1,5 @@
 import t, c
+import builtin
 import stdio # type: ignore
 
 true: c.Define = 1
@@ -264,6 +265,10 @@ def main() -> t.CInt32:
                  c.sizeof(t.CPtr), c.sizeof(sztab), c.sizeof(x),
                  sizeof_arr(sztab))                        # 4 16 4 16 4 4
 
+    # builtin.va：变参函数定义 + va_start/va_arg/va_end/va_copy
+    # （va_probe 内部另打印 "va args 30 400 yo"）
+    stdio.printf("va ret %d\n", va_probe(7, 30, 400, "yo"))  # 437
+
     return 0
 
 
@@ -336,3 +341,19 @@ def sizeof_arr(a: t.CArrayN[t.CInt32, 4]) -> t.CInt32:
     # 形参按 C 规则衰变为 int*：sizeof(a) 是指针大小 4，
     # 不是数组的 16（变量名形态不衰变，形参已在签名处衰变）
     return c.sizeof(a)
+
+
+def va_probe(first: int, *args) -> t.CInt32:
+    # C 变参：*args 标记 ...；va_list = i8* 游标。
+    # va_arg 两种等价形态都演示：va_arg(ap, T) 与 va_arg[T](ap)
+    ap: builtin.va_list
+    ap2: builtin.va_list
+    builtin.va_start(ap, first)
+    builtin.va_copy(ap2, ap)
+    a: int = builtin.va_arg(ap, int)
+    b: int = builtin.va_arg[t.CInt32](ap2)
+    s: t.CCharPtr = builtin.va_arg(ap2, t.CCharPtr)
+    builtin.va_end(ap)
+    builtin.va_end(ap2)
+    stdio.printf("va args %d %d %s\n", a, b, s)
+    return first + a + b

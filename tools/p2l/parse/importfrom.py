@@ -414,7 +414,8 @@ def _bind_qual_func(q: str, name: str, node: ast.FunctionDef,
             functiondef._signature(node, gen)
     except Exception:
         return   # 签名非法的函数由定义方编译时报错
-    fty = ir.FunctionType(ret_ir, param_tys)
+    fty = ir.FunctionType(ret_ir, param_tys,
+                          var_arg=node.args.vararg is not None)
     existing = gen.sym_funcs.get(name)
     if existing is not None:
         if str(existing.function_type) != str(fty):
@@ -470,7 +471,8 @@ def _bind_func(name: str, local: str, node: ast.FunctionDef,
     except Exception as e:
         raise ValueError(
             f"cannot import '{name}' from '{mod}': {e}") from e
-    fty = ir.FunctionType(ret_ir, param_tys)
+    fty = ir.FunctionType(ret_ir, param_tys,
+                          var_arg=node.args.vararg is not None)
     existing = gen.sym_funcs.get(name)
     if existing is not None:
         if str(existing.function_type) != str(fty):

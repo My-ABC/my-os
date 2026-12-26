@@ -429,6 +429,40 @@ asm.sti()   # -> call void asm sideeffect "sti", ""()
 带参数指令需要 `{ax}`/`{dx}` 固定寄存器约束与 `$N` 操作数语法
 （LLVM 14 i386 后端），后续指令按此模式扩展。
 
+### `builtin` 内建（编译器魔法库）
+
+```python
+import builtin
+
+def printf_like(fmt: t.CCharPtr, *args) -> t.CInt32:
+    # *args 标记 C 变参（...）；形参本身不进签名
+    ap: builtin.va_list          # = i8* 变参游标
+    builtin.va_start(ap, fmt)    # last 参 i386 忽略，仅对齐 C 语法
+    x: int = builtin.va_arg(ap, int)          # 形态一
+    y: int = builtin.va_arg[t.CInt32](ap)     # 形态二（等价）
+    builtin.va_end(ap)
+    return x + y
+```
+
+- **变参函数定义**：`def f(a: T, *args)` 生成 `i32 (T, ...)`；
+  调用方实参数 >= 固定形参数即可，尾部实参按原类型直传
+  （i386 cdecl 全栈传参，`va_arg` 按声明类型读栈槽）
+- **`builtin.va_list`** = `i8*` 注解别名；`va_start`/`va_end`
+  翻译成 `llvm.va_start`/`llvm.va_end` intrinsic（`&ap` 位转 i8*），
+  `va_arg` 手工 load+GEP 推进（int/ptr/float=4B、double/i64=8B），
+  `va_copy` 按值拷贝游标。`va_list` 传给辅助函数共享游标
+  （同 C `va_list` 数组衰变语义）
+- 边界：`va_arg` 类型仅支持 Int/Pointer/Float/Double
+  （`void`/数组/struct 报错）；窄整型（i8/i16）报错
+  ——C default argument promotion 下 char/short 实参按 int 传，
+  必须用 `t.CInt32` 或更宽；`va_start(ap, last)` 的 `last` 必须是
+  当前函数最后一个固定形参名（否则报错）；ap/dst 必须是 lvalue
+  （`va_arg(get_ap(), T)` 等表达式报错）；`*args` 只是 vararg
+  标记，函数体内不能访问 `args`（只能 `va_*` 读变参）；
+  `va_end` 不强制配对（同 C 编译器）；`builtin.va_list` 作返回
+  类型合法（指向栈参数，C 同样 UB）。存根在
+  `tools/p2l/include/builtin.py`
+
 ### 类型注解版资格（linkage / volatile）
 
 ```python

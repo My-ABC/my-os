@@ -32,10 +32,11 @@ def _signature(node: ast.FunctionDef, gen=None):
     #       param_tys, param_infos[(name, ty, sign, label)])
     # gen：数组 size 宏（c.Define）求值用
     a: ast.arguments = node.args
-    if (a.kwonlyargs or a.vararg or a.kwarg
+    if (a.kwonlyargs or a.kwarg
             or a.defaults or a.kw_defaults):
         raise ValueError(
             f'{node.name}: only plain positional parameters supported')
+    # a.vararg（*args）允许：标记 C 变参函数，形参本身不进签名
     params = a.posonlyargs + a.args
     for p in params:
         if p.annotation is None:
@@ -99,7 +100,10 @@ def predeclare(node: ast.Module, gen: 'GeneratorLLVM') -> None:
         except Exception:
             continue
         gen.funcs[stmt.name] = ir.Function(
-            gen.module, ir.FunctionType(ret_ir, param_tys), stmt.name)
+            gen.module,
+            ir.FunctionType(ret_ir, param_tys,
+                            var_arg=stmt.args.vararg is not None),
+            stmt.name)
         gen.func_params[stmt.name] = [p[0] for p in param_infos]
         gen.func_sign[stmt.name] = ret_sign
 
@@ -120,8 +124,11 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
             raise ValueError(f'{node.name}: redefinition')
         fn = existing  # 预声明的函数：补 entry block 变定义
     else:
-        fn = ir.Function(gen.module, ir.FunctionType(ret_ir, param_tys),
-                         node.name)
+        fn = ir.Function(
+            gen.module,
+            ir.FunctionType(ret_ir, param_tys,
+                            var_arg=node.args.vararg is not None),
+            node.name)
         gen.funcs[node.name] = fn
         gen.func_params[node.name] = [p[0] for p in param_infos]
     linkage = _linkage(node)
@@ -141,6 +148,7 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
     gen._dbg_line = node.lineno
     gen._dbg_col = node.col_offset + 1
     gen.in_func = True
+    gen.cur_func = node.name
     # 函数体作用域 = DISubprogram 本身，不再套 DILexicalBlock
     gen.enter_scope(dbg_block=False)
     if gen.debug:
@@ -177,6 +185,7 @@ def visit(node: ast.FunctionDef, gen: 'GeneratorLLVM') -> 'GeneratorLLVM':
         gen._stmt(stmt)
     gen.leave_scope()
     gen.in_func = False
+    gen.cur_func = ''
     # ret 必须落在当前块（if/while 的汇合块可能不是 entry）；
     # entry 在分支后必然已终止，检查它会漏发 ret 产生非法 IR。
     if not gen.builder.block.is_terminated:

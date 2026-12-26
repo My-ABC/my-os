@@ -256,6 +256,15 @@ def ir_type_sign(ann: ast.expr | None,
             # int / float 内建别名 -> CInt32 / CFloat
             set_base(*PY_ALIASES[p.id])
             continue
+        if (isinstance(p, ast.Attribute)
+                and isinstance(p.value, ast.Name)
+                and p.value.id == 'builtin'
+                and p.attr == 'va_list'):
+            # builtin.va_list -> i8*（i386 cdecl 变参游标，
+            # 等价裸 t.CPtr）
+            set_base(ir.IntType(8), False)
+            n_ptr += 1
+            continue
         if _is_t_sub(p, ('CConst',)) or (
                 isinstance(p, ast.Attribute)
                 and isinstance(p.value, ast.Name) and p.value.id == 't'
